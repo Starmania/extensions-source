@@ -4,7 +4,9 @@
     const bindAttr = window.Alpine.prefixed('bind:');
     const findImg = (root) =>
         root.querySelector('img') ?? [...root.querySelectorAll('template')].map((t) => findImg(t.content)).find(Boolean);
+    // A decoy loop with a one-image list sits inside a [hidden] wrapper.
     const lists = [...document.querySelectorAll(`template[${CSS.escape(forAttr)}]`)]
+        .filter((loop) => !loop.closest('[hidden]'))
         .map((loop) => {
             const binding = [...(findImg(loop.content)?.attributes ?? [])].find(
                 (a) => (a.name.startsWith(':') || a.name.startsWith(bindAttr)) && a.name.endsWith('src'),
