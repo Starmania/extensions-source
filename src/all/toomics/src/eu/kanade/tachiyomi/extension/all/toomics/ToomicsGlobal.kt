@@ -65,7 +65,16 @@ abstract class ToomicsGlobal : KeiSource() {
 
     // ================================== Latest =======================================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = parseMangaList(client.get("$baseUrl/$siteLang/webtoon/new_comics", Fetch.DOCUMENT).asJsoup())
+    override suspend fun getLatestUpdates(page: Int): MangasPage {
+        val url = "$baseUrl/$siteLang/webtoon/new_comics"
+        var document = client.get(url, Fetch.DOCUMENT).asJsoup()
+        // Outside adult display mode the site replaces the whole list with a subscription placeholder
+        if (document.selectFirst("div.section_ongoing_wrap") == null) {
+            setAdultDisplay()
+            document = client.get(url, Fetch.DOCUMENT).asJsoup()
+        }
+        return parseMangaList(document)
+    }
 
     private fun parseMangaList(document: Document): MangasPage {
         val mangas = document.select("li > div.visual a:has(img)").mapNotNull { element ->
@@ -168,8 +177,7 @@ abstract class ToomicsGlobal : KeiSource() {
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         var document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
         if (document.selectFirst("div.section_age_verif") != null) {
-            // Same request the site's "Yes, I'm over 18" button makes; stores adult display mode in the session
-            client.get("$baseUrl/$siteLang/index/set_display/?display=A&return=%2F$siteLang", Fetch.DOCUMENT).close()
+            setAdultDisplay()
             document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
             if (document.selectFirst("div.section_age_verif") != null) {
                 throw Exception("Verify age via WebView")
@@ -187,6 +195,11 @@ abstract class ToomicsGlobal : KeiSource() {
         .build()
 
     // ================================== Utilities ====================================
+
+    // Same request the site's "Yes, I'm over 18" button makes; stores adult display mode in the session
+    private suspend fun setAdultDisplay() {
+        client.get("$baseUrl/$siteLang/index/set_display/?display=A&return=%2F$siteLang", Fetch.DOCUMENT).close()
+    }
 
     private fun dateFormatter(pattern: String, locale: Locale): DateTimeFormatter = DateTimeFormatterBuilder()
         .parseCaseInsensitive()
