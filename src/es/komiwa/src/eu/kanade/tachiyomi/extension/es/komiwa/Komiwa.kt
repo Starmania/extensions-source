@@ -129,7 +129,8 @@ abstract class Komiwa : KeiSource() {
         val scripts = document.select("script[src*=/_next/static/chunks/]").map { it.absUrl("src") }
         saltCache?.takeIf { it.first in scripts }?.let { return it.second }
         return scripts.asReversed().firstNotNullOf { script ->
-            SALT_REGEX.find(client.get(script, Fetch.SCRIPT.from(pageUrl)).body.string())?.groupValues?.get(2)
+            SALT_REGEX.find(client.get(script, Fetch.SCRIPT.from(pageUrl)).body.string())
+                ?.destructured?.let { (_, factor, offset, hex) -> unhideSalt(hex, factor.toInt(), offset.toInt()) }
                 ?.also { saltCache = script to it }
         }
     }
@@ -216,7 +217,9 @@ abstract class Komiwa : KeiSource() {
         private const val API_URL = "https://b78sk.komiwa.net"
         private const val PAGE_SIZE = 24
         private val LIST_PATHS = setOf("genero", "tipo", "demografia")
-        private val SALT_REGEX = Regex("""([\w$]+)="([^"]+)";function [\w$]+\([\w$]+\)\{let [\w$]+=0x811c9dc5,[\w$]+=[\w$]+\+"\|"\+\1[;,]""")
+
+        // The salt is a hex string the site's script unhides with (byte ^ (factor * i + offset)) & 255
+        private val SALT_REGEX = Regex("""([\w$]+)=function\([\w$]+\)\{[^}]*?parseInt\([^)]*\),16\)\^(\d+)\*[\w$]+\+(\d+)\)&255;[^}]*\}\("([0-9a-f]+)"\);function [\w$]+\([\w$]+\)\{let [\w$]+=0x811c9dc5,[\w$]+=[\w$]+\+"\|"\+\1[;,]""")
         private const val BRIDGE = "komiwaReader"
         private const val WORLD = "komiwa"
         private val READER_TIMEOUT = 30.seconds

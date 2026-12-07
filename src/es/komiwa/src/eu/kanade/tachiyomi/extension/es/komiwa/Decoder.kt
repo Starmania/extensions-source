@@ -9,6 +9,11 @@ private fun fnv(text: String, start: Int = FNV_OFFSET) = text.fold(start) { hash
 
 internal fun fieldName(name: String, salt: String) = "_" + fnv("$name|$salt").toUInt().toString(36).take(4)
 
+internal fun unhideSalt(hex: String, factor: Int, offset: Int) = hex.chunked(2)
+    .mapIndexed { i, byte -> ((byte.toInt(16) xor (factor * i + offset)) and 255).toByte() }
+    .toByteArray()
+    .decodeToString()
+
 internal fun decodeData(data: String, keyPart: String, salt: String): String {
     val key = deriveKey(unmask(keyPart, salt), "work", salt).encodeToByteArray()
     val bytes = Base64.decode(data, Base64.URL_SAFE)
