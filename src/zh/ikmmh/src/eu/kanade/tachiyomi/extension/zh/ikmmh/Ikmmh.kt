@@ -42,7 +42,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * - 搜索 /search?searchkey=...（无分页，恒 hasNextPage=false）
  * - 详情 og: meta；作者字段含 "\," 转义（如 "Son Yua\,RAKO"），还原为 ","
  * - 章节 /api/comic/zyz/chapters?zpid={bookId}&orderby=desc（desc 由站点原生支持，返回新→旧）
- * - 正文 POST /api/comic/read/pics 分批读取（limit=10，offset 递增，超界返回空 pic 数组）
+ * - 正文 POST /api/comic/read/pics 分批读取（limit=10，offset 递增，超界返回空 pic 数组），需带阅读页的 ctok 与 Cookie
  *
  * name / lang / id / baseUrl 由 build.gradle.kts 的 keiyoushi 块注入。
  */
@@ -148,12 +148,12 @@ abstract class Ikmmh : KeiSource() {
         title = selectFirst("meta[property=og:title]")?.attr("content") ?: title
         thumbnailUrl = selectFirst("meta[property=og:image]")?.attr("content")
         description = selectFirst("meta[property=og:description]")?.attr("content")
-        genre = selectFirst("meta[property=og:cartoon:category]")?.attr("content")
+        genre = selectFirst("meta[property=og:novel:category]")?.attr("content")
         // 作者字段形如 "Son Yua\,RAKO"，站点用 "\," 转义逗号
-        val authorMeta = selectFirst("meta[property=og:cartoon:author]")?.attr("content")?.replace("\\,", ",")
+        val authorMeta = selectFirst("meta[property=og:novel:author]")?.attr("content")?.replace("\\,", ",")
         author = authorMeta
         artist = authorMeta
-        status = when (selectFirst("meta[property=og:cartoon:status]")?.attr("content")?.trim()) {
+        status = when (selectFirst("meta[property=og:novel:status]")?.attr("content")?.trim()) {
             "完结" -> SManga.Status.COMPLETED
             "连载" -> SManga.Status.ONGOING
             else -> SManga.Status.UNKNOWN
@@ -202,7 +202,9 @@ abstract class Ikmmh : KeiSource() {
         val aid = parts[1]
         val cid = parts[2].substringBefore('.')
 
-        warmupSession()
+        // 图片接口要求阅读页下发的 Cookie（mk_rt_v1 等）与页内 read.ctok，缺一返回 403
+        val html = client.get("$baseUrl${chapter.url}", Fetch.DOCUMENT).body.string()
+        val ctok = CTOK_REGEX.find(html)?.groupValues?.get(1) ?: return emptyList()
         val pages = mutableListOf<Page>()
         var offset = 0
         while (pages.size < MAX_PAGES) {
@@ -211,6 +213,7 @@ abstract class Ikmmh : KeiSource() {
                 .add("aid", aid)
                 .add("offset", offset.toString())
                 .add("limit", "10")
+                .add("ctok", ctok)
                 .build()
 
             val data = client.post("$baseUrl/api/comic/read/pics", Fetch.XHR, body).parseAs<PicsDto>().data
@@ -234,6 +237,8 @@ abstract class Ikmmh : KeiSource() {
         const val LATEST_MAX_PAGES = 7
         const val MAX_PAGES = 1000
         const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        val CTOK_REGEX = Regex("""read\.ctok\s*=\s*"([^"]+)"""")
 
         val DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.ENGLISH)
     }
