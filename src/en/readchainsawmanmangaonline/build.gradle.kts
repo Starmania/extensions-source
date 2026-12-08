@@ -6,12 +6,12 @@ plugins {
 
 keiyoushi {
     name = "Read Chainsaw Man Manga Online"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.NSFW
     theme = "mangacatalog"
 
     source {
         lang = "en"
-        baseUrl = "https://ww6.readchainsawman.com"
+        baseUrl = "https://ww7.readchainsawman.com"
     }
 }
