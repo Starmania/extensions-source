@@ -141,8 +141,8 @@ abstract class LeituraManga : KeiSource() {
 
         val slug = document.location().toHttpUrl().pathSegments.last { it.isNotEmpty() }
 
-        // Using the exact limit from the frontend so we get the 80/min limit instead of the default 3/min limit
-        val result = client.get("$apiUrl/api/chapter/get-by-manga-id?mangaId=$mangaId&page=1&limit=9007199254740991", Fetch.XHR)
+        // Same query as the site's frontend: other shapes get a 15-minute 429 that every retry renews
+        val result = client.get("$apiUrl/api/chapter/get-by-manga-id?mangaId=$mangaId&all=true", Fetch.XHR)
             .parseAs<MangaResponseDto<ChapterListDto>>()
 
         return SMangaUpdate(manga, result.data.data.map { it.toSChapter(slug) })
