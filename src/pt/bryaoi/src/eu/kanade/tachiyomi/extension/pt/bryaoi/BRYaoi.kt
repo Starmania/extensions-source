@@ -30,11 +30,15 @@ abstract class BRYaoi : KeiSource() {
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = "$baseUrl/yaoi/page/$page".toHttpUrl().newBuilder()
             .addQueryParameter("s", query)
+            .addQueryParameter("cat", "-$NOVEL_CATEGORY_ID")
             .build()
         val document = client.get(url, Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select(".listagem .item a").map { element ->
+        val mangas = document.select(".listagem .item a").mapNotNull { element ->
+            val title = element.selectFirst("h2")!!.text()
+            // Some novels are missing from the Novel category and only say so in their title
+            if (NOVEL_TITLE.containsMatchIn(title)) return@mapNotNull null
             SManga.create().apply {
-                title = element.selectFirst("h2")!!.text()
+                this.title = title
                 thumbnailUrl = element.selectFirst("img")?.absUrl("src")
                 setUrlWithoutDomain(element.absUrl("href"))
             }
@@ -79,5 +83,11 @@ abstract class BRYaoi : KeiSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup().select("#images_all img").mapIndexed { index, element ->
         Page(index, imageUrl = element.absUrl("src"))
+    }
+
+    companion object {
+        // Text-only light novels: their chapters have no images to read
+        private const val NOVEL_CATEGORY_ID = 15
+        private val NOVEL_TITLE = Regex("""\bnovel\b""", RegexOption.IGNORE_CASE)
     }
 }
