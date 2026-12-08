@@ -251,8 +251,8 @@ abstract class StellarSaber : KeiSource() {
 
         val formBody = FormBody.Builder()
             .add("action", "flavor_cdn_get_key")
-            .add("nonce", script.extract("cdnNonce: '", '\''))
-            .add("chapter_id", script.extract("chapterId: ", ','))
+            .add("nonce", script.capture(CDN_NONCE_REGEX, "cdnNonce"))
+            .add("chapter_id", script.capture(CHAPTER_ID_REGEX, "chapterId"))
             .build()
 
         val response = client.post("$baseUrl/wp-admin/admin-ajax.php", Fetch.XHR, formBody)
@@ -271,6 +271,9 @@ abstract class StellarSaber : KeiSource() {
         return this.substring(valueStart, valueEnd)
     }
 
+    private fun String.capture(regex: Regex, name: String): String = regex.find(this)?.groupValues?.get(1)
+        ?: throw IllegalArgumentException("$name not found")
+
     private fun imageInterceptor(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
@@ -284,6 +287,10 @@ abstract class StellarSaber : KeiSource() {
 
     companion object {
         private val NUMBER_REGEX = Regex("""(\d+)""")
+
+        // The reader script is minified by LiteSpeed, so no fixed spacing around ':'
+        private val CDN_NONCE_REGEX = Regex("""cdnNonce\s*:\s*['"]([^'"]+)['"]""")
+        private val CHAPTER_ID_REGEX = Regex("""chapterId\s*:\s*(\d+)""")
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
     }
 }
