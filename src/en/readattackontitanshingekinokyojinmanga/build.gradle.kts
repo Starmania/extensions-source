@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Read Attack on Titan Shingeki no Kyojin Manga"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.SAFE
     theme = "mangacatalog"
 

@@ -2,7 +2,12 @@ package eu.kanade.tachiyomi.extension.en.readattackontitanshingekinokyojinmanga
 
 import eu.kanade.tachiyomi.multisrc.mangacatalog.MangaCatalog
 import keiyoushi.annotation.Source
+import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.utils.attrOrNull
+import keiyoushi.utils.textOrNull
+import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 @Source
@@ -24,14 +29,29 @@ abstract class ReadAttackOnTitanShingekiNoKyojinManga : MangaCatalog() {
         Pair("Best of SNK", "$baseUrl/manga/the-best-of-attack-on-titan-in-color/"),
     )
 
-    override fun chapterListSelector(): String = "div.w-full div.grid div.col-span-4"
-
-    override fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
-        val urlElement = element.selectFirst("a")!!
-        name = listOfNotNull(
-            urlElement.text(),
-            element.selectFirst("div.text-xs")?.text()?.takeIf { it.isNotEmpty() },
-        ).joinToString(" - ")
-        url = urlElement.attr("abs:href")
+    // The site moved to a new layout; the old /manga/ URLs redirect to it
+    override fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
+        title = document.selectFirst(".series-introduction h1")!!.text()
+        description = document.selectFirst("p.series-description")?.textOrNull()
+        thumbnailUrl = document.selectFirst(".series-cover img")?.attrOrNull("abs:src")
+        genre = document.select("ul.genre-list a").joinToString { it.text() }.ifEmpty { null }
+        status = when (document.selectFirst(".series-facts div:has(> dt:containsOwn(Status)) > dd")?.text()) {
+            "publishing" -> SManga.Status.ONGOING
+            "finished" -> SManga.Status.COMPLETED
+            else -> SManga.Status.UNKNOWN
+        }
     }
+
+    override fun chapterListSelector(): String = "li[data-chapter-entry]"
+
+    override fun chapterFromElement(element: Element): SChapter {
+        val link = element.selectFirst("a")!!
+        return SChapter(
+            url = link.absUrl("href"),
+            name = link.select(".chapter-row-copy > span").joinToString(" - ") { it.text() },
+        )
+    }
+
+    override fun pageListParse(document: Document): List<Page> = document.select("figure.page-slot > img")
+        .mapIndexed { index, img -> Page(index, imageUrl = img.absUrl("src")) }
 }
