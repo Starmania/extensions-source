@@ -44,9 +44,21 @@ abstract class PortalYaoi : MadaraNoAjax() {
     override val chapterUrlSelector = "a.chapter-item-link"
 
     override fun imageFromElement(element: Element): String? = when {
-        element.hasAttr("data-obf") -> decodePageUrl(element.attr("data-obf"))
+        element.hasAttr("data-stream-token") -> decodeStreamToken(element)
         else -> super.imageFromElement(element)
     }
 
-    private fun decodePageUrl(value: String): String = String(Base64.decode(value.reversed(), Base64.DEFAULT))
+    // The reader script XORs each page URL with a key split across its _t0.._t3 variables, after shifting every byte by 23
+    private fun decodeStreamToken(element: Element): String {
+        val script = element.ownerDocument()!!.selectFirst("script#lbl-shield-decrypt")!!.data()
+        val key = STREAM_KEY_REGEX.findAll(script)
+            .sortedBy { it.groupValues[1] }
+            .joinToString("") { it.groupValues[2] }
+        val raw = Base64.decode(element.attr("data-stream-token"), Base64.DEFAULT)
+        return String(ByteArray(raw.size) { i -> (((raw[i] - 23) and 0xFF) xor key[i % key.length].code).toByte() })
+    }
+
+    companion object {
+        private val STREAM_KEY_REGEX = Regex("""var _t(\d+) = "(\w+)";""")
+    }
 }
