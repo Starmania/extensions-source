@@ -72,16 +72,30 @@ abstract class MangaCatalog : KeiSource() {
         return SMangaUpdate(mangaDetailsParse(document), chapterListParse(document))
     }
 
+    // Sites of the network move one at a time to a new engine, recognised by its series section
     open fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
+        val series = document.selectFirst("section.series-overview")
+        if (series != null) {
+            title = series.selectFirst("h1")!!.text()
+            description = series.selectFirst("p.series-description")?.textOrNull()
+            thumbnailUrl = series.selectFirst("div.series-cover > img")?.attrOrNull("abs:src")
+            return@apply
+        }
         val info = document.selectFirst("div.bg-bg-secondary > div.px-6 > div.flex-col")?.textOrNull()
         title = document.selectFirst("div.container > h1")!!.text()
         description = info?.substringAfter("Description")?.trim()
         thumbnailUrl = document.selectFirst("div.flex > img")?.attrOrNull("abs:src")
     }
 
-    open fun chapterListSelector(): String = "div.w-full > div.bg-bg-secondary > div.grid"
+    open fun chapterListSelector(): String = "div.w-full > div.bg-bg-secondary > div.grid, li[data-chapter-entry]"
 
     open fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
+        if (element.hasAttr("data-chapter-entry")) {
+            val entry = element.selectFirst("a")!!
+            name = entry.selectFirst(".chapter-row-copy")!!.text()
+            url = entry.absUrl("href")
+            return@apply
+        }
         val link = element.selectFirst(".col-span-4 > a")!!
         val subtitle = element.selectFirst(".text-xs:not(a)")?.textOrNull()
         name = listOfNotNull(link.text(), subtitle).joinToString(" - ")
@@ -93,6 +107,6 @@ abstract class MangaCatalog : KeiSource() {
     override suspend fun getPageList(chapter: SChapter): List<Page> = pageListParse(client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup())
 
     // First page in src, the lazy-loaded rest in data-src
-    open fun pageListParse(document: Document): List<Page> = document.select("img.js-page:not(noscript img), img.pages__img")
+    open fun pageListParse(document: Document): List<Page> = document.select("img.js-page:not(noscript img), img.pages__img, figure[data-page-slot] > img")
         .mapIndexed { index, img -> Page(index, imageUrl = img.attrOrNull("abs:data-src") ?: img.absUrl("src")) }
 }
