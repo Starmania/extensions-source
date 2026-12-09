@@ -17,10 +17,12 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.WebViewTimeoutException
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.firstInstance
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.runWebViewBlocking
 import keiyoushi.utils.string
 import keiyoushi.utils.textOrNull
 import keiyoushi.utils.tryParseDate
@@ -35,11 +37,16 @@ import kotlinx.serialization.json.put
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import org.jsoup.nodes.Document
+import java.io.IOException
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 @Source
 abstract class FireCross :
@@ -51,7 +58,55 @@ abstract class FireCross :
     private val dateFormat = DateTimeFormatter.ofPattern("yyyy/M/d", Locale.ROOT).withZone(ZoneId.of("Asia/Tokyo"))
     private val preferences by getPreferencesLazy()
 
-    override fun OkHttpClient.Builder.configureClient() = addInterceptor(ClipStudioReaderInterceptor())
+    override fun OkHttpClient.Builder.configureClient() = addInterceptor(::wafInterceptor)
+        .addInterceptor(ClipStudioReaderInterceptor())
+
+    // The site answers every request with an AWS WAF challenge until the browser holds an aws-waf-token. The WAF may
+    // follow the JavaScript challenge with a CAPTCHA, which only the user can solve.
+    private fun wafInterceptor(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val sentToken = wafToken(request.url)
+        val response = chain.proceed(request)
+        if (!response.isWafChallenge()) return response
+        response.close()
+
+        synchronized(this) {
+            if (wafToken(request.url) == sentToken) {
+                try {
+                    runWebViewBlocking<Unit>(chain.call()) {
+                        userAgent = request.header("User-Agent")!!
+                        blockImages = true
+                        val showAt = TimeSource.Monotonic.markNow() + CAPTCHA_DELAY
+                        var shown = false
+                        poll {
+                            if (wafToken(request.url).let { it != null && it != sentToken }) {
+                                resolve(Unit)
+                            } else if (!shown && showAt.hasPassedNow()) {
+                                shown = showToUser()
+                                if (!shown) reject(IOException(WAF_MESSAGE))
+                            }
+                        }
+                        loadUrl(baseUrl)
+                    }
+                } catch (e: WebViewTimeoutException) {
+                    throw IOException(WAF_MESSAGE, e)
+                }
+            }
+        }
+
+        val retried = chain.proceed(request)
+        if (retried.isWafChallenge()) {
+            retried.close()
+            throw IOException(WAF_MESSAGE)
+        }
+        return retried
+    }
+
+    // 202 for the JavaScript challenge, 405 for the CAPTCHA
+    private fun Response.isWafChallenge() = header("x-amzn-waf-action") in WAF_ACTIONS
+
+    private fun wafToken(url: HttpUrl): String? = client.cookieJar.loadForRequest(url)
+        .firstOrNull { it.name == "aws-waf-token" }?.value
 
     override suspend fun getPopularMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/ebook/comics?sort=1&page=$page", Fetch.DOCUMENT).asJsoup()
@@ -195,5 +250,8 @@ abstract class FireCross :
 
     companion object {
         private const val HIDE_LOCKED_PREF_KEY = "hide_locked"
+        private const val WAF_MESSAGE = "Open the site in WebView to pass its security check"
+        private val CAPTCHA_DELAY = 5.seconds
+        private val WAF_ACTIONS = setOf("challenge", "captcha")
     }
 }
