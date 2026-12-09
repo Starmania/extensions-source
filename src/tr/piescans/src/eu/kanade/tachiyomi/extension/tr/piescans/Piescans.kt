@@ -66,7 +66,7 @@ abstract class Piescans : KeiSource() {
         val mangas = document.select("div.series-cover-card a.cover-card-link").map { link ->
             SManga.create().apply {
                 setUrlWithoutDomain(link.absUrl("href"))
-                title = link.selectFirst(".cover-card-title")!!.text()
+                title = link.selectFirst(".cover-title")!!.text()
                 thumbnailUrl = link.selectFirst("img")?.fullSize()
             }
         }
@@ -86,31 +86,30 @@ abstract class Piescans : KeiSource() {
 
     private fun parseDetails(document: Document, path: String) = SManga.create().apply {
         url = path
-        title = document.selectFirst("h1.kp-title")!!.ownText()
-        thumbnailUrl = document.selectFirst(".kp-poster img")?.fullSize()
-        val type = document.selectFirst(".kp-badge-type")?.text()?.substringBefore('·')?.trim()
-        genre = (listOfNotNull(type) + document.select(".kp-meta-genres a.kp-genre-pill").map { it.text() })
+        title = document.selectFirst("h1.kmk-title")!!.ownText()
+        thumbnailUrl = document.selectFirst(".kmk-poster img")?.fullSize()
+        val type = document.selectFirst(".kmk-badge--type")?.text()?.substringBefore('·')?.trim()
+        genre = (listOfNotNull(type) + document.select(".kmk-pills a.kmk-pill").map { it.text() })
             .distinct()
             .joinToString()
             .ifEmpty { null }
         status = when {
-            document.selectFirst(".kp-meta-badges .status.publishing") != null -> SManga.Status.ONGOING
-            document.selectFirst(".kp-meta-badges .status.finished") != null -> SManga.Status.COMPLETED
-            document.selectFirst(".kp-meta-badges .status.on-hiatus") != null -> SManga.Status.ON_HIATUS
-            document.selectFirst(".kp-meta-badges .status.discontinued") != null -> SManga.Status.CANCELLED
+            document.selectFirst(".kmk-badges .status-publishing") != null -> SManga.Status.ONGOING
+            document.selectFirst(".kmk-badges .status-finished") != null -> SManga.Status.COMPLETED
+            document.selectFirst(".kmk-badges .status-on-hiatus") != null -> SManga.Status.ON_HIATUS
+            document.selectFirst(".kmk-badges .status-discontinued") != null -> SManga.Status.CANCELLED
             else -> SManga.Status.UNKNOWN
         }
         description = MarkdownDescription.Builder()
-            .rating(document.selectFirst(".kp-badge-rating")?.text()?.toDoubleOrNull())
-            .description(document.selectFirst("#kpSummaryDesc"))
-            .altTitles(listOfNotNull(document.selectFirst(".kp-alt-title")?.text()))
+            .description(document.selectFirst("#kmk-summary-text"))
+            .altTitles(listOfNotNull(document.selectFirst(".kmk-alt")?.text()))
             .build()
     }
 
-    private fun parseChapters(document: Document): List<SChapter> = document.select("li.kp-chapter-row a.kp-chapter-item-link").map { link ->
+    private fun parseChapters(document: Document): List<SChapter> = document.select("li.kmk-row a.kmk-row__link").map { link ->
         SChapter.create().apply {
             setUrlWithoutDomain(link.absUrl("href"))
-            name = link.selectFirst(".kp-chapter-text")!!.text()
+            name = link.selectFirst(".kmk-row__title")!!.text()
             dateUpload = DATE_FORMAT.tryParseDate(link.selectFirst(".chapter-date")?.text(), ZONE)
         }
     }
@@ -150,11 +149,11 @@ abstract class Piescans : KeiSource() {
 
     override fun getFilterList(data: JsonElement?): FilterList = getFilters()
 
-    // WordPress thumbnails end with their size: the original has none
+    // WordPress thumbnails end with their size, before the cache-busting query: the original has none
     private fun Element.fullSize() = absUrl("src").replace(SIZE_REGEX, "")
 
     companion object {
-        private val SIZE_REGEX = Regex("""-\d+x\d+(?=\.\w+$)""")
+        private val SIZE_REGEX = Regex("""-\d+x\d+(?=\.\w+(?:\?|$))""")
         private val DATE_FORMAT = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("tr"))
         private val ZONE = ZoneId.of("Europe/Istanbul")
     }
