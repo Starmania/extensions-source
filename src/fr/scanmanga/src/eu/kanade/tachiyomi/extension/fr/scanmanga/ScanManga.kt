@@ -104,6 +104,9 @@ abstract class ScanManga : KeiSource() {
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        // The API answers an empty body, not JSON, to a term under 3 characters once trimmed
+        if (query.trim().length < 3) throw Exception("Saisissez au moins 3 caractères pour rechercher.")
+
         val url = baseSearchUrl.toHttpUrl().newBuilder()
             .addQueryParameter("term", query)
             .build()
