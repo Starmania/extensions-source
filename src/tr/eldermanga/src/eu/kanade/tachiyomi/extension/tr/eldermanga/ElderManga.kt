@@ -5,5 +5,5 @@ import keiyoushi.annotation.Source
 
 @Source
 abstract class ElderManga : UzayManga() {
-    override val cdnUrl = "https://cdn-el.efsaneler2.can.re"
+    override val cdnUrl = "https://cdn-el.efsanelerden.men"
 }

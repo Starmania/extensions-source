@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Elder Manga"
-    versionCode = 3
+    versionCode = 4
     contentWarning = ContentWarning.SAFE
     theme = "uzaymanga"
 
