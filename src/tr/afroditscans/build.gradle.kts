@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Afrodit Scans"
-    versionCode = 31
+    versionCode = 32
     contentWarning = ContentWarning.SAFE
     theme = "uzaymanga"
 
