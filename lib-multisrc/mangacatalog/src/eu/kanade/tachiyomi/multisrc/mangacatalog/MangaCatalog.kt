@@ -12,10 +12,12 @@ import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.attrOrNull
 import keiyoushi.utils.textOrNull
+import keiyoushi.utils.tryParse
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import kotlin.time.Instant
 
 // Based On the original manga maniac source
 // MangaCatalog is a network of sites for single franshise sites
@@ -72,16 +74,25 @@ abstract class MangaCatalog : KeiSource() {
         return SMangaUpdate(mangaDetailsParse(document), chapterListParse(document))
     }
 
+    // Sites of the network are moving one by one to a layout with /series/ and /chapters/ URLs,
+    // so every selector below matches both the old layout and the new one
     open fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
-        val info = document.selectFirst("div.bg-bg-secondary > div.px-6 > div.flex-col")?.textOrNull()
-        title = document.selectFirst("div.container > h1")!!.text()
-        description = info?.substringAfter("Description")?.trim()
-        thumbnailUrl = document.selectFirst("div.flex > img")?.attrOrNull("abs:src")
+        title = document.selectFirst("div.container > h1, .series-overview h1")!!.text()
+        description = document.selectFirst(".series-description")?.textOrNull()
+            ?: document.selectFirst("div.bg-bg-secondary > div.px-6 > div.flex-col")?.textOrNull()?.substringAfter("Description")?.trim()
+        genre = document.select(".series-overview .genre-list a").joinToString { it.text() }.ifEmpty { null }
+        thumbnailUrl = document.selectFirst("div.flex > img, .series-cover > img")?.attrOrNull("abs:src")
     }
 
-    open fun chapterListSelector(): String = "div.w-full > div.bg-bg-secondary > div.grid"
+    open fun chapterListSelector(): String = "div.w-full > div.bg-bg-secondary > div.grid, li[data-chapter-entry] > a"
 
     open fun chapterFromElement(element: Element): SChapter = SChapter.create().apply {
+        if (element.hasAttr("href")) {
+            name = element.selectFirst(".chapter-row-copy")!!.text()
+            url = element.absUrl("href")
+            dateUpload = Instant.tryParse(element.selectFirst("time")?.attr("datetime"))
+            return@apply
+        }
         val link = element.selectFirst(".col-span-4 > a")!!
         val subtitle = element.selectFirst(".text-xs:not(a)")?.textOrNull()
         name = listOfNotNull(link.text(), subtitle).joinToString(" - ")
@@ -93,6 +104,6 @@ abstract class MangaCatalog : KeiSource() {
     override suspend fun getPageList(chapter: SChapter): List<Page> = pageListParse(client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup())
 
     // First page in src, the lazy-loaded rest in data-src
-    open fun pageListParse(document: Document): List<Page> = document.select("img.js-page:not(noscript img), img.pages__img")
+    open fun pageListParse(document: Document): List<Page> = document.select("img.js-page:not(noscript img), img.pages__img, figure[data-page-slot] > img")
         .mapIndexed { index, img -> Page(index, imageUrl = img.attrOrNull("abs:data-src") ?: img.absUrl("src")) }
 }
