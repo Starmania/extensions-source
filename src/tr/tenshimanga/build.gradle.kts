@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Tenshi Manga"
-    versionCode = 2
+    versionCode = 3
     contentWarning = ContentWarning.SAFE
     theme = "uzaymanga"
 
