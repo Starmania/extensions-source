@@ -6,12 +6,12 @@ plugins {
 
 keiyoushi {
     name = "ManhuaUS"
-    versionCode = 5
+    versionCode = 6
     contentWarning = ContentWarning.SAFE
     theme = "madara"
 
     source {
         lang = "en"
-        baseUrl = "https://manhuaus.com"
+        baseUrl = "https://manhuaus.club"
     }
 }
