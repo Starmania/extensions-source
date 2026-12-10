@@ -91,7 +91,12 @@ class Point(
 
 @Serializable
 class MangaViewerResponse(
-    @ProtoNumber(3) val pages: List<ViewerPage>,
+    @ProtoNumber(2) val viewerData: ViewerData? = null,
+)
+
+@Serializable
+class ViewerData(
+    @ProtoNumber(2) val pages: List<ViewerPage>,
 )
 
 @Serializable

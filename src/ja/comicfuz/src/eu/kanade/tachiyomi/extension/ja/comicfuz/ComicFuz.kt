@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.ja.comicfuz
 
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
@@ -123,20 +124,27 @@ abstract class ComicFuz : KeiSource() {
             deviceInfo = DeviceInfo(
                 deviceType = DeviceType.BROWSER,
             ),
-            chapterId = chapter.url.substringAfterLast("/").toInt(),
             useTicket = false,
             consumePoint = UserPoint(
                 event = 0,
                 paid = 0,
             ),
-            viewerMode = ViewerMode(
-                imageQuality = ImageQuality.HIGH,
-            ),
+            chapterId = chapter.url.substringAfterLast("/").toInt(),
         ).toRequestBodyProto()
 
-        val data = client.post("$apiUrl/manga_viewer", Fetch.XHR, payload).parseAsProto<MangaViewerResponse>()
+        val response = client.post("$apiUrl/web_manga_viewer_2", Fetch.XHR, payload, ensureSuccess = false)
+        // A chapter that needs an account answers 401 "この端末は登録されていません"
+        if (response.code == 401) {
+            response.close()
+            return emptyList()
+        }
+        if (!response.isSuccessful) {
+            response.close()
+            throw HttpException(response.code)
+        }
+        val data = response.parseAsProto<MangaViewerResponse>()
 
-        val pages = data.pages
+        val pages = data.viewerData?.pages.orEmpty()
             .filter { it.image?.isExtraPage == false }
             .mapNotNull { it.image }
 
