@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Manga Rw"
-    versionCode = 3
+    versionCode = 4
     contentWarning = ContentWarning.SAFE
 
     source {

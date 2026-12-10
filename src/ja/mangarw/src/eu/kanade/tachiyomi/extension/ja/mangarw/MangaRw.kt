@@ -36,7 +36,7 @@ abstract class MangaRw : KeiSource() {
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val url = "$baseUrl/browse".toHttpUrl().newBuilder()
             .addQueryParameter("page", page.toString())
-            .addQueryParameter("search", query)
+            .addQueryParameter("q", query)
             .build()
         val document = client.get(url, Fetch.DOCUMENT).asJsoup()
         return parseMangaList(document)
