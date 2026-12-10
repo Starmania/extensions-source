@@ -17,12 +17,16 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import kotlin.time.Instant
 
 @Source
 abstract class MangaCrab : KeiSource() {
+
+    // The site's frontend sends this fixed value on every /api/mv call; without it the API answers 403
+    override fun Headers.Builder.configureHeaders() = add("x-mv-client", "DxzbLXG57gF3k8tV")
 
     override fun getMangaUrl(manga: SManga): String = baseUrl + manga.url
 
