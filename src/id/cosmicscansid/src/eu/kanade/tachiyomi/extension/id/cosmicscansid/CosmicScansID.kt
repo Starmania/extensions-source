@@ -1,9 +1,9 @@
 package eu.kanade.tachiyomi.extension.id.cosmicscansid
 
-import android.util.Base64
 import android.util.LruCache
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
+import keiyoushi.lib.ece.Ece
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
@@ -14,7 +14,8 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
-import keiyoushi.utils.decodeHex
+import keiyoushi.utils.aesDecrypt
+import keiyoushi.utils.aesGcm
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getTurnstileToken
 import keiyoushi.utils.hmacSha256
@@ -32,6 +33,12 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okio.IOException
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.Base64
+import javax.crypto.KeyAgreement
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -125,7 +132,8 @@ abstract class CosmicScansID : KeiSource() {
         val response = client.get("$apiUrl/readingPage/$slug", Fetch.XHR)
         val data = response.parseAs<ReadingPageResponse>().data
         if (!data.redirectLink.isNullOrBlank()) return emptyList()
-        return List(data.pageCount!!) { Page(it, imageUrl = "https://$PAGE_HOST/$slug/$it") }
+        val session = imageSession(slug, rejected = null)
+        return List(session.pageCount) { Page(it, imageUrl = "https://$PAGE_HOST/$slug/$it") }
     }
 
     // Stable page urls: the site's image tokens expire within minutes of being minted
@@ -161,24 +169,71 @@ abstract class CosmicScansID : KeiSource() {
             ?.let { throw it.error }
 
         try {
-            val config = client.get("$apiUrl/img/config", Fetch.XHR).parseAs<ImageConfigResponse>().data
-            val token = getTurnstileToken(baseUrl, config.turnstileSiteKey)
-            val body = ImageSessionRequest(token, slug).toJsonRequestBody()
-            client.post("$apiUrl/img/session", Fetch.XHR, body = body).parseAs<ImageSessionResponse>().data
-                .also { imageSessions.put(slug, it) }
+            openImageSession(slug).also { imageSessions.put(slug, it) }
         } catch (e: Exception) {
             failedImageSession = FailedImageSession(slug, now, e)
             throw e
         }
     }
 
+    private suspend fun openImageSession(slug: String): ImageSession {
+        val config = client.get("$apiUrl/img/config", Fetch.XHR).parseAs<ImageConfigResponse>().data
+        // The site's reader sends this literal instead of a token while the site has Turnstile switched off
+        val token = if (config.protectionEnabled) {
+            getTurnstileToken(baseUrl, config.turnstileSiteKey)
+        } else {
+            "dev-bypass"
+        }
+
+        // `dev` is the key the reader would sign tokens with under protocol v3; v1 only needs it sent
+        val exchangeKey = newP256KeyPair()
+        val deviceKey = newP256KeyPair()
+        val body = ImageSessionRequest(
+            turnstileToken = token,
+            chapterSlug = slug,
+            pub = Ece.publicKeyToRaw(exchangeKey.public as ECPublicKey).base64Url(),
+            dev = deviceKey.public.encoded.base64Url(),
+        ).toJsonRequestBody()
+        val response = client.post("$apiUrl/img/session", Fetch.XHR, body = body).parseAs<ImageSessionResponse>().data
+        // v2 adds trap pages and v3 shuffles and signs them: reading those as v1 would show the wrong images
+        if (response.v != 1) throw IOException("Unsupported image protocol v${response.v}")
+
+        val sealed = response.sealed
+        val sharedSecret = KeyAgreement.getInstance("ECDH").run {
+            init(exchangeKey.private)
+            doPhase(Ece.rawToPublicKey(sealed.pub.decodeBase64Url()), true)
+            generateSecret()
+        }
+        val aad = response.sessionId.encodeToByteArray()
+        val key = Ece.hkdf(sharedSecret, aad, SEALED_INFO, 32)
+        val keys = sealed.ct.decodeBase64Url().aesDecrypt(
+            aesGcm(key, sealed.iv.decodeBase64Url()).apply { updateAAD(aad) },
+        )
+        if (keys.size != 66) throw IOException("Unexpected image session keys")
+
+        return ImageSession(
+            sessionId = response.sessionId,
+            signKey = keys.copyOfRange(0, 32),
+            maskKey = keys.copyOfRange(32, 64),
+            pageCount = (keys[64].toInt() and 0xFF) shl 8 or (keys[65].toInt() and 0xFF),
+        )
+    }
+
+    private fun newP256KeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").run {
+        initialize(ECGenParameterSpec("secp256r1"))
+        generateKeyPair()
+    }
+
     private fun ImageSession.imageUrl(slug: String, index: String): String {
-        val (signKey, maskKey) = axisKeys.map { it.decodeHex() }
         val masked = "$slug:$index:${Clock.System.now().toEpochMilliseconds()}".encodeToByteArray().xorInPlace(maskKey)
         return "$apiUrl/img/r/$sessionId.${masked.hmacSha256(signKey).base64Url()}.${masked.base64Url()}"
     }
 
-    private fun ByteArray.base64Url(): String = Base64.encodeToString(this, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    private fun ByteArray.base64Url(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(this)
+
+    private fun String.decodeBase64Url(): ByteArray = Base64.getUrlDecoder().decode(this)
+
+    private class ImageSession(val sessionId: String, val signKey: ByteArray, val maskKey: ByteArray, val pageCount: Int)
 
     private class FailedImageSession(val slug: String, val failedAt: Instant, val error: Exception)
 
@@ -233,5 +288,6 @@ abstract class CosmicScansID : KeiSource() {
     companion object {
         private const val PAGE_SIZE = 24
         private const val PAGE_HOST = "cosmicscans.invalid"
+        private val SEALED_INFO = "cosmic-img-axis".encodeToByteArray()
     }
 }

@@ -100,7 +100,6 @@ class ChapterDto(
 
 @Serializable
 class ReadingPageDto(
-    val pageCount: Int? = null,
     @SerialName("redirect_link") val redirectLink: String? = null,
 )
 
@@ -112,21 +111,32 @@ class ImageConfigResponse(
 @Serializable
 class ImageConfig(
     val turnstileSiteKey: String,
+    val protectionEnabled: Boolean,
 )
 
 @Serializable
 class ImageSessionRequest(
     @SerialName("turnstile_token") private val turnstileToken: String,
     @SerialName("chapter_slug") private val chapterSlug: String,
+    private val pub: String,
+    private val dev: String,
 )
 
 @Serializable
 class ImageSessionResponse(
-    val data: ImageSession,
+    val data: ImageSessionDto,
 )
 
 @Serializable
-class ImageSession(
+class ImageSessionDto(
     val sessionId: String,
-    val axisKeys: List<String>,
+    val sealed: SealedKeysDto,
+    val v: Int,
+)
+
+@Serializable
+class SealedKeysDto(
+    val pub: String,
+    val iv: String,
+    val ct: String,
 )
