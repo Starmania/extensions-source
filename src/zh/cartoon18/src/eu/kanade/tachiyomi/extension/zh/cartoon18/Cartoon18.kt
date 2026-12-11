@@ -128,12 +128,12 @@ abstract class Cartoon18 :
     }
 
     private fun mangaDetailsParse(document: Document, manga: SManga): SManga {
-        val titleText = document.selectFirst("div.content h1.title")?.ownText()?.trim().orEmpty()
-        val authors = document.select("div.content h1.title ~ div.row div.my-2:has(i.fa-user) span")
+        val titleText = document.selectFirst("div.app-content h1.title")?.ownText()?.trim().orEmpty()
+        val authors = document.select("div.app-content h1.title ~ div.row div.my-2:has(i.fa-user) span")
         val authorText = if (authors.size > 1) authors[1].text().trim() else null
-        val descs = document.select("div.content h1.title ~ div.row div.my-2:has(i.fa-list) span")
+        val descs = document.select("div.app-content h1.title ~ div.row div.my-2:has(i.fa-list) span")
         val descText = if (descs.size > 1) descs[1].text().trim() else null
-        val genres = document.select("div.content h1.title ~ div.row div.my-2:has(i.fa-tag) span:has(a) a")
+        val genres = document.select("div.app-content h1.title ~ div.row div.my-2:has(i.fa-tag) span:has(a) a")
             .map { it.text().trim() }
             .filter { it.isNotEmpty() }
 
@@ -143,7 +143,7 @@ abstract class Cartoon18 :
             } else if (title.isBlank()) {
                 throw Exception("Missing manga title")
             }
-            document.selectFirst("div.content h1.title ~ div.row a img")?.let { img ->
+            document.selectFirst("div.app-content h1.title ~ div.row a img")?.let { img ->
                 thumbnailUrl = img.attr("abs:src").ifEmpty { img.attr("abs:data-src") }
             }
             if (!authorText.isNullOrEmpty()) {
@@ -159,7 +159,7 @@ abstract class Cartoon18 :
     }
 
     private fun chapterListParse(document: Document): List<SChapter> {
-        val chapters = document.select("div.content h1.title + div a")
+        val chapters = document.select("div.app-content h1.title + div a")
         return chapters.mapNotNull { el ->
             val nameText = el.text().trim()
             if (nameText.isEmpty()) return@mapNotNull null
@@ -183,7 +183,7 @@ abstract class Cartoon18 :
 
     override suspend fun fetchFilterData(): JsonElement {
         val document = client.get("$baseUrlWithLang/category", headers, Fetch.DOCUMENT).asJsoup()
-        val items = document.select("div.content a.btn")
+        val items = document.select("div.app-content a.btn")
         val keywords = items.mapNotNull { btn ->
             val href = btn.attr("href")
             val name = btn.text().trim()
