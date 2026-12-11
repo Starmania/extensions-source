@@ -160,13 +160,17 @@ abstract class BlitzToons : KeiSource() {
 
     private suspend fun readerKey(scriptUrl: String, chapterUrl: String): ByteArray = readerKeys.getOrPut(scriptUrl) {
         val script = client.get(scriptUrl, Fetch.SCRIPT.from(chapterUrl)).body.string()
-        HMAC_KEY_REGEX.findAll(script).single().groupValues[1].encodeToByteArray()
+        val keyExpression = HMAC_KEY_REGEX.findAll(script).single().value
+        KEY_PART_REGEX.findAll(keyExpression).joinToString("") { it.groupValues[1] }.encodeToByteArray()
     }
 
     private fun HttpUrl.isSiteUrl() = host.removePrefix("www.") == baseUrl.toHttpUrl().host
 
     companion object {
         private val STALE_CACHE_STATUSES = setOf("STALE", "UPDATING")
-        private val HMAC_KEY_REGEX = Regex(""""([A-Za-z0-9_-]{32})"""")
+
+        // The key is either one literal or split into parts joined at runtime: ["Fv..","z3.."].join("")
+        private val HMAC_KEY_REGEX = Regex(""""[A-Za-z0-9_-]{32}"|\[(?:"[A-Za-z0-9_-]+",?)+]\.join\(""\)""")
+        private val KEY_PART_REGEX = Regex(""""([A-Za-z0-9_-]+)"""")
     }
 }
