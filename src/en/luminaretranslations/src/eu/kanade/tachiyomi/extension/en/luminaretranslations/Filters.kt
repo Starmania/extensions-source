@@ -4,26 +4,23 @@ import eu.kanade.tachiyomi.source.model.Filter
 
 class CheckBoxItem(name: String, val slug: String) : Filter.CheckBox(name)
 
-abstract class SlugGroupFilter(name: String, entries: List<Filters>) : Filter.Group<CheckBoxItem>(name, entries.map { CheckBoxItem(it.name, it.slug) })
+abstract class SlugGroupFilter(name: String, entries: List<Filters>) : Filter.Group<CheckBoxItem>(name, entries.map { CheckBoxItem(it.name, it.slug) }) {
+    val checked get() = state.filter { it.state }.map { it.slug }
+}
 
 class GenreFilter(genres: List<Filters>) : SlugGroupFilter("Genres", genres)
 
 class TagFilter(tags: List<Filters>) : SlugGroupFilter("Tags", tags)
 
-abstract class SlugSelectFilter(name: String, entries: List<Filters>) : Filter.Select<String>(name, arrayOf("Any") + entries.map { it.name }.toTypedArray()) {
-    private val slugs = listOf("") + entries.map { it.slug }
+class StatusFilter(statuses: List<Filters>) : Filter.Select<String>("Status", arrayOf("Any") + statuses.map { it.name }) {
+    private val slugs = listOf("") + statuses.map { it.slug }
     val selected get() = slugs[state]
 }
 
-class AuthorFilter(authors: List<Filters>) : SlugSelectFilter("Author", authors)
-
-class ArtistFilter(artists: List<Filters>) : SlugSelectFilter("Artist", artists)
-
-abstract class TypeStatusSortFilter(name: String, entries: List<Filters>, withAny: Boolean = false) : Filter.Select<String>(name, (if (withAny) arrayOf("Any") else emptyArray()) + entries.map { it.name }.toTypedArray()) {
-    private val options = (if (withAny) listOf("") else emptyList()) + entries.map { it.slug }
-    val selected get() = options[state]
+class SortFilter(state: Int = 0) : Filter.Select<String>("Sort", arrayOf("Popular", "Latest", "Rating", "A-Z"), state) {
+    companion object {
+        const val POPULAR = 0
+        const val LATEST = 1
+        const val RATING = 2
+    }
 }
-
-class SortFilter(sorts: List<Filters>) : TypeStatusSortFilter("Sort", sorts)
-
-class StatusFilter(statuses: List<Filters>) : TypeStatusSortFilter("Status", statuses, true)
