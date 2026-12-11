@@ -6,18 +6,18 @@ plugins {
 
 keiyoushi {
     name = "QuaDaoCute"
-    versionCode = 1
+    versionCode = 65
     contentWarning = ContentWarning.MIXED
-    theme = "madara"
 
     source {
         lang = "vi"
+        versionId = 2
         baseUrl {
-            custom("https://qadcuteo.cc")
+            custom("https://qadcuteo.com")
         }
     }
 
     deeplink {
-        path("/manga/..*")
+        path("/..*")
     }
 }
