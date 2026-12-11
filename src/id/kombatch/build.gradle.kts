@@ -5,13 +5,17 @@ plugins {
 }
 
 keiyoushi {
-    name = "Kombatch"
-    theme = "mangathemesia"
-    versionCode = 0
+    name = "Kumapoi"
+    versionCode = 3
     contentWarning = ContentWarning.NSFW
 
     source {
-        baseUrl = "https://kombatch.cc"
+        baseUrl = "https://kumapoi.cc"
         lang = "id"
+    }
+
+    deeplink {
+        path("/manga/..*")
+        path("/read/..*")
     }
 }
