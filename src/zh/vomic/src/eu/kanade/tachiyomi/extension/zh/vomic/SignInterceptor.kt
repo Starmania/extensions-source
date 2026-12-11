@@ -1,8 +1,12 @@
 package eu.kanade.tachiyomi.extension.zh.vomic
 
 import android.util.Base64
+import keiyoushi.utils.parseAs
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Interceptor
 import okhttp3.Response
+import okio.Buffer
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.Locale
 
@@ -16,9 +20,19 @@ class SignInterceptor(private val apiHost: String) : Interceptor {
         val timestamp = request.header("t")
             ?: (System.currentTimeMillis() / 1000).toString()
 
-        val params = request.url.queryParameterNames.associateWith { name ->
+        val queryParams = request.url.queryParameterNames.associateWith { name ->
             request.url.queryParameterValues(name).lastOrNull().orEmpty()
         }
+
+        // The server signs the fields of a JSON body the same way as query parameters
+        val bodyParams = request.body
+            ?.takeIf { it.contentType()?.subtype == "json" }
+            ?.let { body -> Buffer().also(body::writeTo).readUtf8() }
+            ?.parseAs<JsonObject>()
+            ?.mapValues { (it.value as JsonPrimitive).content }
+            .orEmpty()
+
+        val params = queryParams + bodyParams
 
         val payload = params.toSortedMap()
             .filterValues(String::isNotEmpty)

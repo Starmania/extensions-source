@@ -219,7 +219,7 @@ abstract class Vomic :
             LoginPayload(email, password).toJsonRequestBody(),
         )
 
-        token = response.parseAs<Token>().token
+        token = response.parse<Token>().token
     }
 
     inline fun <reified T> Response.parse(): T = parseAs<Result<T>>().result

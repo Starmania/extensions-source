@@ -11,13 +11,14 @@ private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 @Serializable
 class Result<T>(
-    val data: T,
+    // Absent when code != 200
+    private val data: T? = null,
     private val code: Int? = null,
     private val message: String? = null,
 ) {
     val result
         get(): T {
-            if (code != 200) throw Exception(message ?: "Request Failed ($code)")
+            if (code != 200 || data == null) throw Exception(message ?: "Request Failed ($code)")
             return data
         }
 }
