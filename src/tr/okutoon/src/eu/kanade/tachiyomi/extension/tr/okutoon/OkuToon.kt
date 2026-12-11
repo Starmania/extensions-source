@@ -11,11 +11,21 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.asJsoup
+import keiyoushi.utils.attrOrNull
+import keiyoushi.utils.ownTextOrNull
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.textOrNull
 import keiyoushi.utils.toJsonElement
+import keiyoushi.utils.tryParseDate
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.jsoup.nodes.Document
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Source
 abstract class OkuToon : KeiSource() {
@@ -42,39 +52,72 @@ abstract class OkuToon : KeiSource() {
         val host = url.host.removePrefix("www.")
         if (host != baseUrl.toHttpUrl().host && host != "okutoon.com") return null
         val slug = url.pathSegments.first().takeIf { it.isNotEmpty() && it != "tur" } ?: return null
-        return getSeries(slug).toSManga(baseUrl).apply { initialized = true }
+        return getSeriesPage(slug).toSManga().apply { initialized = true }
     }
 
+    // The series and chapter API endpoints answer 403 "app_required" outside the site's own app.
     override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val series = getSeries(getMangaUrl(manga).toHttpUrl().pathSegments.first())
-        return SMangaUpdate(series.toSManga(baseUrl), series.toSChapterList())
+        val document = getSeriesPage(getMangaUrl(manga).toHttpUrl().pathSegments.first())
+        return SMangaUpdate(document.toSManga(), document.toSChapterList())
     }
 
-    private suspend fun getSeries(slug: String): SeriesDetailsDto {
-        val url = apiUrl.newBuilder()
-            .addPathSegment("series")
-            .addPathSegment(slug)
-            .build()
-        return client.get(url, Fetch.XHR).parseAs<SeriesResponse>().data
-    }
+    private suspend fun getSeriesPage(slug: String): Document = client.get("$baseUrl/$slug", Fetch.DOCUMENT).asJsoup()
 
-    override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val (series, number) = getChapterUrl(chapter).toHttpUrl().pathSegments
-        val url = apiUrl.newBuilder()
-            .addPathSegment("series")
-            .addPathSegment(series)
-            .addPathSegment("chapters")
-            .addPathSegment(number)
+    private fun Document.toSManga() = SManga.create().apply {
+        url = "/" + selectFirst("section.series-detail")!!.attr("data-series-slug")
+        title = selectFirst("h1.series-detail-title")!!.text()
+        thumbnailUrl = selectFirst(".series-detail-cover img")?.absUrl("src")
+        author = credit("Yazar")
+        artist = credit("Çizer")
+        val rating = selectFirst(".series-stat--rating")
+        description = MarkdownDescription.Builder()
+            .rating(
+                rating?.selectFirst("strong")?.text()?.toDoubleOrNull(),
+                max = 5,
+                votes = rating?.selectFirst(".series-stat-sub")?.text()?.trim('(', ')')?.toIntOrNull(),
+            )
+            .info("Yapay zeka çevirisi".takeIf { selectFirst(".series-ai-badge") != null })
+            .description(selectFirst(".series-detail-desc-content"))
+            .altTitles(selectFirst(".series-detail-alt-title")?.text()?.split(" · ").orEmpty(), label = "Alternatif Adlar")
             .build()
-        return client.get(url, Fetch.XHR).parseAs<ChapterResponse>().data.pages.mapIndexed { index, page ->
-            Page(index, imageUrl = page.imageUrl)
+        genre = buildList {
+            selectFirst(".series-detail-kicker > span")?.textOrNull()?.let(::add)
+            select(".series-detail-genres a").mapTo(this) { it.text() }
+        }.joinToString()
+        val statusClasses = selectFirst(".series-status")?.classNames().orEmpty()
+        status = when {
+            "series-status--ongoing" in statusClasses -> SManga.Status.ONGOING
+            "series-status--completed" in statusClasses -> SManga.Status.COMPLETED
+            "series-status--hiatus" in statusClasses -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
         }
     }
+
+    private fun Document.credit(label: String) = select(".series-credit")
+        .firstOrNull { it.selectFirst(".series-credit-label")?.text() == label }
+        ?.ownTextOrNull()
+
+    private fun Document.toSChapterList(): List<SChapter> {
+        val seriesIsAi = selectFirst(".series-ai-badge") != null
+        return select(".chapter-list-items .chapter-item").map { element ->
+            SChapter.create().apply {
+                url = element.selectFirst("a.chapter-item-link")!!.attr("href")
+                val title = element.selectFirst(".chapter-title")!!.ownText()
+                name = if (seriesIsAi || element.selectFirst(".ai-tag") != null) "$title AI" else title
+                chapterNumber = element.attr("data-chapter-number").toFloatOrNull() ?: -1f
+                dateUpload = DATE_FORMAT.tryParseDate(element.selectFirst(".chapter-date")?.text(), TIME_ZONE)
+            }
+        }
+    }
+
+    override suspend fun getPageList(chapter: SChapter): List<Page> = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        .select("img.reader-page")
+        .mapIndexed { index, img -> Page(index, imageUrl = img.attrOrNull("data-original-src") ?: img.absUrl("src")) }
 
     override val supportsFilterFetching = true
 
@@ -99,3 +142,6 @@ abstract class OkuToon : KeiSource() {
         ),
     )
 }
+
+private val DATE_FORMAT = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.forLanguageTag("tr"))
+private val TIME_ZONE = ZoneId.of("Europe/Istanbul")
