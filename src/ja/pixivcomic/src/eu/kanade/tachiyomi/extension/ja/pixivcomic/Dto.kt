@@ -212,6 +212,8 @@ class ReadingEpisode(
 @Serializable
 class Page(
     val url: String,
+    val gridsize: Int?,
+    val key: String?,
 )
 
 @Serializable

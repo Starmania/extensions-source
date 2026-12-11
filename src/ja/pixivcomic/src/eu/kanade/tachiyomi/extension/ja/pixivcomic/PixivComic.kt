@@ -49,6 +49,7 @@ abstract class PixivComic :
 
     override fun OkHttpClient.Builder.configureClient() = apply {
         addInterceptor(PublusInterceptor())
+        addInterceptor(GridShuffleInterceptor())
         addInterceptor {
             val request = it.request()
             val response = it.proceed(request)
@@ -297,7 +298,7 @@ abstract class PixivComic :
         }
 
         return pages.mapIndexed { i, page ->
-            val url = page.url.toHttpUrl().newBuilder().removePathSegment(1).removePathSegment(0).build().toString()
+            val url = if (page.key != null && page.gridsize != null) "${page.url}#${page.gridsize}:${page.key}" else page.url
             Page(i, imageUrl = url)
         }
     }
