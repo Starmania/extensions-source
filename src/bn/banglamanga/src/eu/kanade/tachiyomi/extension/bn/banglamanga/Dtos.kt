@@ -31,8 +31,16 @@ class ChapterDto(
 )
 
 @Serializable
+class ChapterPagesRequestDto(
+    val chapterId: String,
+    val deviceId: String,
+    val passToken: String,
+    val preview: Boolean,
+)
+
+@Serializable
 class ChapterPagesDto(
-    val pages: List<ChapterPageDto>? = null,
+    val pages: List<ChapterPageDto>,
 )
 
 @Serializable

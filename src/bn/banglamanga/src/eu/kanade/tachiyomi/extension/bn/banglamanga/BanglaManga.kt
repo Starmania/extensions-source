@@ -1,9 +1,11 @@
 package eu.kanade.tachiyomi.extension.bn.banglamanga
 
+import eu.kanade.tachiyomi.network.HttpException
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
 import keiyoushi.source.model.Page
@@ -11,10 +13,12 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.tryParse
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
+import java.util.UUID
 import kotlin.time.Instant
 
 @Source
@@ -128,17 +132,30 @@ abstract class BanglaManga : KeiSource() {
         )
     }
 
+    // The site's reader sends a random id it keeps per browser, and the endpoint requires one
+    private val deviceId = UUID.randomUUID().toString()
+
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val url = (apiBaseUrl + "chapters").toHttpUrl().newBuilder()
-            .addQueryParameter("select", "pages")
-            .addQueryParameter("id", "eq.${chapter.url}")
-            .build()
+        val body = ChapterPagesRequestDto(
+            chapterId = chapter.url,
+            deviceId = deviceId,
+            passToken = "",
+            preview = false,
+        ).toJsonRequestBody()
 
-        val result = apiGet(url)
-            .parseAs<List<ChapterPagesDto>>()
-            .firstOrNull()
+        val response = client.post("$baseUrl/api/chapter-pages", headers, Fetch.XHR, body, ensureSuccess = false)
 
-        return result?.pages.orEmpty().mapIndexed { index, page ->
+        // 403 is an adult chapter for a logged-out reader, or one behind the site's link-shortener pass
+        if (response.code == 403) {
+            response.close()
+            return emptyList()
+        }
+        if (!response.isSuccessful) {
+            response.close()
+            throw HttpException(response.code)
+        }
+
+        return response.parseAs<ChapterPagesDto>().pages.mapIndexed { index, page ->
             Page(index, imageUrl = page.url)
         }
     }
