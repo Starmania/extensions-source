@@ -13,9 +13,7 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
-import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
-import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.getPreferencesLazy
 import keiyoushi.utils.parseAs
@@ -23,7 +21,7 @@ import keiyoushi.utils.toJsonElement
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import org.jsoup.nodes.Document
+import okhttp3.Response
 
 @Source
 abstract class ManhwaShot :
@@ -33,16 +31,9 @@ abstract class ManhwaShot :
     private val preferences by getPreferencesLazy()
 
     override suspend fun getPopularMangaList(page: Int): MangasPage {
-        val document = client.get("$baseUrl/ranking/", Fetch.DOCUMENT).asJsoup()
-        // The page holds the week, month and all time rankings, in this order
-        val mangas = document.select("div[role=tabpanel]").last()!!.select("a.trx-row").map { row ->
-            SManga.create().apply {
-                setUrlWithoutDomain(row.absUrl("href"))
-                title = row.selectFirst(".trx-row-name")!!.text()
-                thumbnailUrl = row.selectFirst("img")?.absUrl("src")?.toFullSizeCover()
-            }
-        }
-        return MangasPage(mangas, false)
+        // The page holds the week, month and all time rankings
+        val ranking = client.get("$baseUrl/ranking/", Fetch.DOCUMENT).initialData<RankingDto>()
+        return MangasPage(ranking.toSMangas(), false)
     }
 
     override suspend fun getLatestMangaList(page: Int) = getMangaList("$baseUrl/ultimas-actualizaciones/".toHttpUrl(), page)
@@ -75,8 +66,7 @@ abstract class ManhwaShot :
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         val slug = url.pathSegments.getOrNull(1)
         if (!url.isSite() || url.pathSegments[0] != "manga" || slug.isNullOrEmpty()) return null
-        val manga = SManga.create().apply { this.url = "/manga/$slug/" }
-        return getMangaUpdate(manga, emptyList(), fetchDetails = true, fetchChapters = false).manga()
+        return client.get("$baseUrl/manga/$slug/", Fetch.DOCUMENT).initialData<SeriesDto>().toSManga()
     }
 
     override suspend fun getMangaUpdate(
@@ -85,61 +75,34 @@ abstract class ManhwaShot :
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
-        if (!fetchChapters) return SMangaUpdate(document.toSManga(manga.url), chapters)
-        return SMangaUpdate(document.toSManga(manga.url), document.toChapters())
+        val series = client.get(getMangaUrl(manga), Fetch.DOCUMENT).initialData<SeriesDto>()
+        return SMangaUpdate(series.toSManga(), series.toSChapters(manga.url))
     }
 
-    private fun Document.toSManga(path: String) = SManga.create().apply {
-        url = path
-        title = selectFirst("h1.series-title")!!.text()
-        thumbnailUrl = selectFirst(".series-cover img")?.absUrl("src")?.toFullSizeCover()
-        genres = select(".series-genres a.genre-tag").map { it.text() }
-        status = when (selectFirst(".series-badges a[href*=estado=]")?.absUrl("href")?.toHttpUrl()?.queryParameter("estado")) {
-            "on-going" -> SManga.Status.ONGOING
-            "end" -> SManga.Status.COMPLETED
-            "on-hold" -> SManga.Status.ON_HIATUS
-            "canceled" -> SManga.Status.CANCELLED
-            else -> SManga.Status.UNKNOWN
-        }
-        val votes = selectFirst(".rate-meta")?.ownText()?.filter(Char::isDigit)?.toIntOrNull() ?: 0
-        description = MarkdownDescription.Builder()
-            .rating(selectFirst(".rate-meta b")?.text()?.toDoubleOrNull()?.takeIf { votes > 0 }, max = 5, votes = votes)
-            // The other paragraphs are the same text for every series
-            .description(selectFirst(".series-desc:not([style])"))
-            .altTitles(selectFirst(".series-alt-titles")?.ownText()?.split(" · ").orEmpty(), "Títulos alternativos")
-            .build()
-    }
-
-    private fun Document.toChapters(): List<SChapter> {
-        val rows = select(".chapters-grid a.ch-row")
-        if (rows.isEmpty()) return emptyList()
-        // The page shows relative dates only: the chapter list's data has the exact ones, and the lock levels
-        val data = extractNextJs<ChapterListDto>()!!
+    private fun SeriesDto.toSChapters(mangaUrl: String): List<SChapter> {
         val showLocked = preferences.getBoolean(PREF_SHOW_LOCKED, false)
-        return rows.mapNotNull { row ->
-            val href = row.absUrl("href")
-            val number = href.trimEnd('/').substringAfterLast("capitulo-")
-            val level = data.levelOf(number)?.takeIf { it in LOCK_LEVELS }
+        return chapters.mapNotNull { chapter ->
+            val number = chapter.content
+            val level = levelOf(number)?.takeIf { it in LOCK_LEVELS }
             if (level != null && !showLocked) return@mapNotNull null
-            val title = row.selectFirst(".ch-num")!!.ownText()
-            SChapter.create().apply {
-                setUrlWithoutDomain(href)
+            val title = "Capítulo $number"
+            SChapter(
+                url = "${mangaUrl}capitulo-$number/",
                 name = when (level) {
                     null -> title
                     "vip" -> "🔒 $title (VIP)"
                     "pago" -> "🔒 $title (VIP de pago)"
                     else -> "🔒 $title"
-                }
-                chapterNumber = number.toFloatOrNull() ?: -1f
-                dateUpload = data.dateOf(number)
-            }
+                },
+                chapterNumber = number.toFloatOrNull() ?: -1f,
+                dateUpload = dateOf(number),
+            )
         }
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val reader = client.get(getChapterUrl(chapter), rscHeaders, Fetch.XHR).extractNextJs<ReaderDto>()!!
-        if (reader.locked) return emptyList()
+        val reader = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).initialData<ReaderDto>()
+        if (!reader.allowed) return emptyList()
         return reader.toPages()
     }
 
@@ -154,10 +117,8 @@ abstract class ManhwaShot :
 
     override val supportsFilterFetching = true
 
-    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/explorar/", Fetch.DOCUMENT).asJsoup()
-        .select("a.exp-genre[href*=genero=]")
-        .map { GenreDto(it.text(), it.absUrl("href").toHttpUrl().queryParameter("genero")!!) }
-        .toJsonElement()
+    override suspend fun fetchFilterData(): JsonElement = client.get("$baseUrl/explorar/", Fetch.DOCUMENT)
+        .initialData<ExploreDto>().genreList.toJsonElement()
 
     override fun getFilterList(data: JsonElement?) = FilterList(
         listOfNotNull(
@@ -174,28 +135,14 @@ abstract class ManhwaShot :
             addPathSegment("")
             encodedQuery(url.encodedQuery)
         }.build()
-        val document = client.get(pageUrl, Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select(".series-grid .s-card").map { card ->
-            SManga.create().apply {
-                // A card is either the link itself or holds it in its title
-                setUrlWithoutDomain((card.selectFirst("a.s-card-title") ?: card).absUrl("href"))
-                title = card.selectFirst(".s-card-title")!!.text()
-                thumbnailUrl = card.selectFirst("img")?.absUrl("src")?.toFullSizeCover()
-            }
-        }
-        return MangasPage(mangas, document.selectFirst(".pager a.pager-btn:contains(Siguiente)") != null)
+        val list = client.get(pageUrl, Fetch.DOCUMENT).initialData<MangaListDto>()
+        return MangasPage(list.toSMangas(), list.hasNextPage)
     }
 
-    private val rscHeaders get() = headersBuilder().set("RSC", "1").build()
+    // The site renders in the browser, from the data the page ships in this script
+    private inline fun <reified T> Response.initialData(): T = asJsoup().selectFirst("script#initial-data")!!.data().parseAs()
 
     private fun HttpUrl.isSite() = host.removePrefix("www.") == baseUrl.toHttpUrl().host
-
-    // Lists ask for resized covers: the full size in webp, as on the series page (some originals are huge animated GIFs)
-    private fun String.toFullSizeCover() = toHttpUrl().newBuilder()
-        .removeAllQueryParameters("w")
-        .setQueryParameter("f", "webp")
-        .build()
-        .toString()
 
     private companion object {
         const val PREF_SHOW_LOCKED = "pref_show_locked"
