@@ -49,13 +49,12 @@ abstract class HattoriScans : KeiSource() {
 
     override suspend fun getLatestMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/latest", Fetch.DOCUMENT).asJsoup()
-        // Skeleton placeholders share the card class but have no title
-        val mangas = document.select(".latest-poster:has(h3)").map { card ->
+        val mangas = document.select("article:has(h3 > a)").map { card ->
+            val link = card.selectFirst("h3 > a")!!
             SManga.create().apply {
-                url = card.selectFirst("a[style]")!!.absUrl("href").toHttpUrl().pathSegments[1]
-                title = card.selectFirst("h3")!!.text()
-                thumbnailUrl = COVER_URL_REGEX.find(card.selectFirst("a[style]")!!.attr("style"))
-                    ?.groupValues?.get(1)?.let { baseUrl + it }
+                url = link.absUrl("href").toHttpUrl().pathSegments[1]
+                title = link.text()
+                thumbnailUrl = card.selectFirst("img")?.absUrl("src")
             }
         }
         return MangasPage(mangas, false)
@@ -143,7 +142,7 @@ abstract class HattoriScans : KeiSource() {
     private fun Response.chapterImages(): List<HttpUrl> {
         val images = extractNextJs<ChapterPagesDto> { it is JsonObject && "chapterImages" in it }
             ?: throw Exception("Page list not found")
-        return images.chapterImages.map { baseUrl.toHttpUrl().resolve(it)!! }
+        return images.imagePaths().map { baseUrl.toHttpUrl().resolve(it)!! }
     }
 
     // Page links are signed for a few hours; the fragment holds the chapter url
@@ -208,6 +207,5 @@ abstract class HattoriScans : KeiSource() {
         private const val LIST_LIMIT = 50
         private val RESIGNED_TTL = 1.hours
         private val TURKISH_COLLATOR = Collator.getInstance(Locale("tr"))
-        private val COVER_URL_REGEX = Regex("""url\(["']?([^"')]+)""")
     }
 }

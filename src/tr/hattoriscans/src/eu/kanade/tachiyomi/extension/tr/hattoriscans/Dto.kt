@@ -3,11 +3,15 @@ package eu.kanade.tachiyomi.extension.tr.hattoriscans
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.utils.MarkdownDescription
+import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
 import keiyoushi.utils.tryParse
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.nio.ByteBuffer
+import java.util.Base64
 import kotlin.time.Instant
 
 @Serializable
@@ -112,5 +116,30 @@ class ChapterDto(
 
 @Serializable
 class ChapterPagesDto(
-    val chapterImages: List<String>,
-)
+    @SerialName("_id") private val id: String,
+    private val chapterImages: List<String>,
+    @SerialName("_scPayload") private val scrambledImages: String?,
+    @SerialName("_scV") private val scrambleVersion: Int = 1,
+) {
+    // The reader ships its pages XOR'd with a SHA-256 keystream: key = sha256("salt:version:chapterId"),
+    // payload = nonce(8) + tag(8) + data, block i = sha256(key + nonce + i as big-endian u32),
+    // tag = sha256(key + nonce + data)[0..8]. Mirrors the site's reader chunk.
+    fun imagePaths(): List<String> {
+        val payload = scrambledImages ?: return chapterImages
+        val raw = Base64.getUrlDecoder().decode(payload.trim())
+        val key = "$SCRAMBLE_SALT:$scrambleVersion:$id".sha256()
+        val nonce = raw.copyOfRange(0, 8)
+        val tag = raw.copyOfRange(8, 16)
+        val data = raw.copyOfRange(16, raw.size)
+        check((key + nonce + data).sha256().copyOf(8).contentEquals(tag)) { "Page list key mismatch" }
+        val stream = (0 until (data.size + 31) / 32).fold(ByteArray(0)) { acc, block ->
+            acc + (key + nonce + ByteBuffer.allocate(4).putInt(block).array()).sha256()
+        }
+        val plain = ByteArray(data.size) { i -> (data[i].toInt() xor stream[i].toInt()).toByte() }
+        return plain.decodeToString().parseAs()
+    }
+
+    companion object {
+        private const val SCRAMBLE_SALT = "hs_anti_scrape_v1_2026_salt_default"
+    }
+}
