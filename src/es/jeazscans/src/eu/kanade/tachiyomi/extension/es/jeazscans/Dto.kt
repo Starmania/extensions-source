@@ -17,6 +17,33 @@ class ApiLectorPage(
 )
 
 @Serializable
+class ReaderTicket(
+    val chapter: Int,
+    val nonce: String,
+    val bits: Int,
+    val url: String,
+)
+
+@Serializable
+class TicketRequest(
+    val chapter: Int,
+    val nonce: String,
+    val counter: String,
+)
+
+@Serializable
+class TicketResponse(
+    val success: Boolean,
+    val pages: List<TicketPage>?,
+)
+
+@Serializable
+class TicketPage(
+    val index: Int,
+    val url: String,
+)
+
+@Serializable
 class ChaptersResponse(
     val chapters: List<ChapterItem>,
     @SerialName("has_more") val hasMore: Boolean,

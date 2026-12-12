@@ -5,6 +5,7 @@ import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
@@ -14,6 +15,8 @@ import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
+import keiyoushi.utils.toJsonRequestBody
 import keiyoushi.utils.tryParseDate
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -36,7 +39,7 @@ abstract class JeazScans : KeiSource() {
     // The site migrated to custom home sections and PHP routes for search.
     override suspend fun getPopularMangaList(page: Int): MangasPage {
         val document = client.get("$baseUrl/", Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select("a.popular-card[href*='manga.php?id=']").map { element ->
+        val mangas = document.select(".popular-swiper a.popular-card").map { element ->
             SManga.create().apply {
                 setUrlWithoutDomain(element.attr("abs:href"))
                 title = element.selectFirst(".popular-info strong")!!.text()
@@ -116,7 +119,7 @@ abstract class JeazScans : KeiSource() {
 
     // The manga page only renders the first chapters, the rest are loaded from this endpoint
     private suspend fun chapterList(document: Document): List<SChapter> {
-        val mangaId = MANGA_ID_REGEX.find(document.html())!!.groupValues[1]
+        val mangaId = document.selectFirst("[data-manga-id]")!!.attr("data-manga-id")
         val slug = document.location().toHttpUrl().pathSegments.last()
 
         val chapters = mutableListOf<SChapter>()
@@ -175,7 +178,8 @@ abstract class JeazScans : KeiSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        val chapterUrl = getChapterUrl(chapter)
+        val document = client.get(chapterUrl, Fetch.DOCUMENT).asJsoup()
         val imageElements = document.select(
             ".page-container img.reader-page-image, .page-container img.protected-img, .reader-body img, .reading-content img",
         )
@@ -184,16 +188,47 @@ abstract class JeazScans : KeiSource() {
             val imageUrl = when {
                 element.hasAttr("data-verify") -> decodeVerifyToUrl(element.attr("data-verify"))
                 element.hasAttr("data-sec-src") -> element.attr("abs:data-sec-src")
-                element.hasAttr("data-src") -> element.attr("abs:data-src")
+                element.attr("data-src").isNotEmpty() -> element.attr("abs:data-src")
                 else -> element.attr("abs:src")
             }
 
             Page(index, imageUrl = imageUrl)
         }
 
+        if (htmlPages.any { it.imageUrl.isNullOrEmpty() }) {
+            val ticketUrls = fetchTicketPageUrls(document, chapterUrl)
+            return htmlPages.map { page ->
+                if (!page.imageUrl.isNullOrEmpty()) return@map page
+                Page(page.index, imageUrl = baseUrl + ticketUrls.getValue(page.index))
+            }
+        }
+
         if (htmlPages.isNotEmpty()) return htmlPages
 
         return fetchPagesFromApi(document)
+    }
+
+    // The reader renders only the first image; the signed URLs of the others come from a ticket
+    // the site hands out for a small SHA-256 proof of work.
+    private suspend fun fetchTicketPageUrls(document: Document, chapterUrl: String): Map<Int, String> {
+        val script = document.select("script").joinToString("\n") { it.data() }
+        val ticket = READER_TICKET_REGEX.find(script)!!.groupValues[1].parseAs<ReaderTicket>()
+        val body = TicketRequest(ticket.chapter, ticket.nonce, solveProofOfWork(ticket.nonce, ticket.bits)).toJsonRequestBody()
+
+        val result = client.post(baseUrl + ticket.url, Fetch.XHR.from(chapterUrl), body).parseAs<TicketResponse>()
+        if (!result.success) throw Exception("Could not unlock the chapter pages")
+
+        return result.pages!!.associate { it.index to it.url }
+    }
+
+    private fun solveProofOfWork(nonce: String, bits: Int): String = generateSequence(0L) { it + 1 }
+        .first { "$nonce:$it".sha256().hasLeadingZeroBits(bits) }
+        .toString()
+
+    private fun ByteArray.hasLeadingZeroBits(bits: Int): Boolean {
+        for (i in 0 until bits / 8) if (this[i] != 0.toByte()) return false
+        val rest = bits % 8
+        return rest == 0 || (this[bits / 8].toInt() and 0xff) shr (8 - rest) == 0
     }
 
     // The image endpoint returns 403 unless the request accepts images
@@ -282,7 +317,7 @@ abstract class JeazScans : KeiSource() {
         private const val CHAPTERS_PER_REQUEST = 30
         private val SINOPSIS_REGEX = Regex("^SINOPSIS:?\\s*", RegexOption.IGNORE_CASE)
         private val NUMBER_REGEX = Regex("""\d+""")
-        private val MANGA_ID_REGEX = Regex("""MANGA_ID\s*=\s*(\d+)""")
+        private val READER_TICKET_REGEX = Regex("""readerTicket:\s*(\{[^}]*\})""")
         private val PATH_SLUG_CAP_REGEX = Regex("/leer/([^/]+)/capitulo-([0-9.]+)", RegexOption.IGNORE_CASE)
         private val MANGA_SLUG_REGEX = Regex("""MANGA_SLUG\s*=\s*["']([^"']+)["']""")
         private val CAP_INICIAL_REGEX = Regex("""CAP_INICIAL\s*=\s*["']([^"']+)["']""")
