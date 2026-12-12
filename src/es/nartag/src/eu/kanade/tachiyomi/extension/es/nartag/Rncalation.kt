@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.network.rateLimit
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
@@ -12,11 +13,14 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.tryParse
 import kotlinx.serialization.json.JsonElement
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.jsoup.nodes.Document
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 @Source
 abstract class Rncalation : KeiSource() {
@@ -97,7 +101,7 @@ abstract class Rncalation : KeiSource() {
     private suspend fun fetchMangaDetails(manga: SManga): SManga {
         val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
         return manga.apply {
-            description = document.selectFirst("div.comic-page-wrap p[class*=text-][^data-astro-cid]")?.text() ?: ""
+            description = document.selectFirst("#comic-description")?.text()
 
             val badges = document.select("span.inline-flex.items-center.rounded").map { it.text().lowercase() }
             status = when {
@@ -141,7 +145,7 @@ abstract class Rncalation : KeiSource() {
                     setUrlWithoutDomain(it.attr("href"))
                     chapterNumber = it.attr("data-chapter-num").toFloatOrNull() ?: num.toFloat()
                     name = it.attr("data-chapter-label").trim().ifEmpty { "Capítulo ${chapterNumber.toInt()}" }
-                    dateUpload = it.selectFirst(".text-\\[0\\.65rem\\]")?.let { parseDate(it.text()) } ?: 0L
+                    dateUpload = Instant.tryParse(it.selectFirst("[data-ts]")?.attr("data-ts"))
                 }
             }
             if (chapters.isEmpty()) break
@@ -156,7 +160,14 @@ abstract class Rncalation : KeiSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        var document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
+        // The reader link serves a countdown page that posts a one-time token to a partner site, which then shows the images
+        document.selectFirst("form#rk_redirect")?.let { form ->
+            val body = FormBody.Builder().apply {
+                form.select("input[name]").forEach { add(it.attr("name"), it.attr("value")) }
+            }.build()
+            document = client.post(form.absUrl("action"), Fetch.DOCUMENT, body).asJsoup()
+        }
         return document.select("img.page-img, .page-wrap img").mapIndexed { index, element ->
             val imageUrl = element.attr("abs:data-src").ifEmpty { element.attr("abs:src") }
             Page(index, imageUrl = imageUrl)
