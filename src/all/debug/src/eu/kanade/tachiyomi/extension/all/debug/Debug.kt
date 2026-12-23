@@ -10,19 +10,19 @@ import android.util.Log
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
-import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.source.model.FilterList
-import eu.kanade.tachiyomi.source.model.MangasPage
-import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.source.model.SChapter
-import eu.kanade.tachiyomi.source.model.SManga
-import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import keiyoushi.annotation.Source
 import keiyoushi.lib.cronet.cronet
 import keiyoushi.lib.cronet.isCronet
+import keiyoushi.lib.webviewpatch.stripRequestedWith
 import keiyoushi.network.Fetch
 import keiyoushi.network.fetch
 import keiyoushi.source.KeiSource
+import keiyoushi.source.model.MangasPage
+import keiyoushi.source.model.Page
+import keiyoushi.source.model.SChapter
+import keiyoushi.source.model.SManga
+import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.runWebViewBlocking
 import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -95,7 +95,11 @@ abstract class Debug : KeiSource() {
         } else if (httpUrl.encodedFragment == "fingerprint_qr") {
             Log.d(LOG_TAG, "Intercepting fingerprint request: ${request.url}")
 
-            val reportUrl = waitForFingerprintReport(chain.call(), httpUrl.newBuilder().fragment(null).build().toString())
+            val reportUrl = waitForFingerprintReport(
+                chain.call(),
+                httpUrl.newBuilder().removeAllQueryParameters("strip").fragment(null).build().toString(),
+                strip = httpUrl.queryParameter("strip") != null,
+            )
             Log.d(LOG_TAG, "Fingerprint report: $reportUrl")
             return@addInterceptor pngResponse(request, qrToBitmap(reportUrl))
         }
@@ -109,7 +113,7 @@ abstract class Debug : KeiSource() {
         val url = page.imageUrl!!.toHttpUrl()
         val kind = url.queryParameter("fetch")?.let(FETCH_KINDS::getValue) ?: return super.getImageRequest(page)
         val fetch = url.queryParameter("from")?.let { kind.from(it) } ?: kind
-        return GET(url, headers).newBuilder().fetch(fetch).build()
+        return Request.Builder().url(url).headers(headers).fetch(fetch).build()
     }
 
     private fun pngResponse(request: Request, bitmap: Bitmap) = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -168,10 +172,13 @@ abstract class Debug : KeiSource() {
     fun getResponseFromWebview(call: Call, url: String): String {
         val httpUrl = url.toHttpUrl()
         val script = httpUrl.queryParameter("script") ?: DUMP_DOM_SCRIPT
-        // Drop the private "script" param and the "#in_webview" marker before navigating.
-        val pageUrl = httpUrl.newBuilder().removeAllQueryParameters("script").fragment(null).build().toString()
+        val strip = httpUrl.queryParameter("strip") != null
+        // Drop the private params and the "#in_webview" marker before navigating.
+        val pageUrl = httpUrl.newBuilder().removeAllQueryParameters("script").removeAllQueryParameters("strip")
+            .fragment(null).build().toString()
 
         return runWebViewBlocking(call, timeout = 30.seconds) {
+            if (strip) stripRequestedWith()
             userAgent = headers["User-Agent"]!!
             webMessageBridge("kei") { resolve(it) }
             onPageFinished {
@@ -182,7 +189,8 @@ abstract class Debug : KeiSource() {
     }
 
     // The site runs its tests, then posts the results in a top-level form that lands on the report page.
-    private fun waitForFingerprintReport(call: Call, url: String): String = runWebViewBlocking(call, timeout = 90.seconds) {
+    private fun waitForFingerprintReport(call: Call, url: String, strip: Boolean): String = runWebViewBlocking(call, timeout = 90.seconds) {
+        if (strip) stripRequestedWith()
         userAgent = headers["User-Agent"]!!
         val onNavigation = { pageUrl: String -> REPORT_URL.find(pageUrl)?.let { resolve(it.value) } }
         onPageStarted { onNavigation(it) }
@@ -192,13 +200,14 @@ abstract class Debug : KeiSource() {
 
     /**
      * Builds a page url handled by the "in_webview" interceptor branch. With no [script] the
-     * WebView dumps the loaded document instead.
+     * WebView dumps the loaded document instead. [strip] removes X-Requested-With through the Keiyoushi Runtime.
      */
-    private fun webviewPage(index: Int, pageUrl: String, script: String? = null) = Page(
+    private fun webviewPage(index: Int, pageUrl: String, script: String? = null, strip: Boolean = false) = Page(
         index,
         "",
         pageUrl.toHttpUrl().newBuilder()
             .apply { if (script != null) addQueryParameter("script", script) }
+            .apply { if (strip) addQueryParameter("strip", "1") }
             .fragment("in_webview")
             .build()
             .toString(),
@@ -222,7 +231,7 @@ abstract class Debug : KeiSource() {
     // ==============================
 
     // Popular Updates Route
-    override suspend fun getPopularManga(page: Int): MangasPage {
+    override suspend fun getPopularMangaList(page: Int): MangasPage {
         val mangas = listOf(
             SManga.create().apply {
                 title = "Passive Analysis"
@@ -244,7 +253,7 @@ abstract class Debug : KeiSource() {
     }
 
     // Every refresh lists chapters under new urls, so Mihon shows them as fresh ones.
-    override suspend fun fetchMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
+    override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
         val baseInt = System.currentTimeMillis()
         val names = when {
             manga.url.contains("/passive") -> listOf(
@@ -260,6 +269,7 @@ abstract class Debug : KeiSource() {
                 "1. Tls.peet.ws (Rendered Output)",
                 "2. High Entropy Values",
                 "3. Browser Fingerprinting Report (QR)",
+                "4. Keiyoushi Runtime: X-Requested-With",
             )
             else -> emptyList()
         }
@@ -267,10 +277,10 @@ abstract class Debug : KeiSource() {
             SChapter.create().apply {
                 name = chapterName
                 url = "${manga.url}/${i + 1}/$baseInt"
-                // -2 keeps Mihon from reading a number off the name: with one, a new chapter takes the read state
+                // null keeps Mihon from reading a number off the name: with one, a new chapter takes the read state
                 // and fetch date of the removed chapter of that number, so it never shows as new.
-                chapter_number = -2f
-                date_upload = baseInt
+                number = null
+                dateUpload = baseInt
             }
         }
         return SMangaUpdate(manga, chapters.reversed())
@@ -306,6 +316,12 @@ abstract class Debug : KeiSource() {
             "/webview/1" -> listOf(webviewPage(0, "https://tls.peet.ws/api/all?baseInt=$baseInt"))
             "/webview/2" -> listOf(webviewPage(0, "https://tls.peet.ws/api/all?baseInt=$baseInt", HIGH_ENTROPY_SCRIPT))
             "/webview/3" -> listOf(Page(0, "", "https://browser-fingerprinting.doesdev.fr/?auto&baseInt=$baseInt#fingerprint_qr"))
+            // The runtime's patch lasts until the app restarts, so the first page only shows the header before the others ran.
+            "/webview/4" -> listOf(
+                webviewPage(0, "https://browser-fingerprinting.doesdev.fr/api/all?baseInt=$baseInt", REQUESTED_WITH_SCRIPT),
+                webviewPage(1, "https://browser-fingerprinting.doesdev.fr/api/all?baseInt=$baseInt", REQUESTED_WITH_SCRIPT, strip = true),
+                Page(2, "", "https://browser-fingerprinting.doesdev.fr/?auto&baseInt=$baseInt&strip=1#fingerprint_qr"),
+            )
 
             else -> emptyList()
         }
@@ -315,7 +331,7 @@ abstract class Debug : KeiSource() {
     // Unused Required Overrides
     // ==============================
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage = MangasPage(emptyList(), false)
+    override suspend fun getLatestMangaList(page: Int): MangasPage = MangasPage(emptyList(), false)
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = MangasPage(emptyList(), false)
 
@@ -333,6 +349,10 @@ abstract class Debug : KeiSource() {
         private val REPORT_URL = Regex("""^https://browser-fingerprinting\.doesdev\.fr/report/[a-f0-9]+""")
 
         private const val DUMP_DOM_SCRIPT = "(()=>{window.kei.postMessage(document.documentElement.outerHTML)})()"
+
+        private const val REQUESTED_WITH_SCRIPT =
+            "(()=>{const t=document.body.innerText;const h=t.match(/x-requested-with: [^\"]*/i);" +
+                "window.kei.postMessage((h?h[0]:'x-requested-with: not sent')+'\\n\\n'+t)})()"
 
         private const val HIGH_ENTROPY_SCRIPT =
             "(async()=>{window.kei.postMessage(JSON.stringify(await navigator.userAgentData.getHighEntropyValues(" +
