@@ -26,21 +26,10 @@ import kotlin.time.Duration.Companion.seconds
 @Source
 abstract class YiqiqiManhua : KeiSource() {
 
-    override suspend fun getPopularMangaList(page: Int): MangasPage {
-        // The view ranking (漫畫觀看排行) is only in the sidebar of the post pages
-        val newestPostUrl = restUrl("/wp/v2/posts")
-            .addQueryParameter("per_page", "1")
-            .addQueryParameter("_fields", "link")
-            .build()
-        val newestPost = client.get(newestPostUrl, Fetch.XHR).parseAs<List<PostLink>>().first()
-        val document = client.get(newestPost.link, Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select("#hot_post_widget li").map { item ->
-            postManga(item.selectFirst(".new-title a")!!, item.selectFirst("img"))
-        }
-        return MangasPage(mangas, false)
-    }
+    // The site has no view ranking any more; its homepage shows the newest posts of each category
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getPostList(listUrl("", 1).build())
 
-    override suspend fun getLatestMangaList(page: Int): MangasPage = getPostList(listUrl("", page).build())
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getPostList(latestUrl(page).build())
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val category = filters.firstInstanceOrNull<CategoryFilter>()?.selected
@@ -49,7 +38,7 @@ abstract class YiqiqiManhua : KeiSource() {
                 .addQueryParameter("s", query.trim())
                 .apply { category?.let { addQueryParameter("cat", it.id.toString()) } }
         } else {
-            listUrl(category?.path.orEmpty(), page)
+            category?.let { listUrl(it.path, page) } ?: latestUrl(page)
         }
         return getPostList(url.build())
     }
@@ -118,6 +107,10 @@ abstract class YiqiqiManhua : KeiSource() {
         .addPathSegments(path)
         .apply { if (page > 1) addPathSegment("page").addPathSegment(page.toString()) }
         .addPathSegment("")
+
+    // The homepage is not paginated; an archive of every category is, newest first
+    private fun latestUrl(page: Int) = listUrl("", page)
+        .addQueryParameter("cat", CATEGORIES.joinToString(",") { it.id.toString() })
 
     private fun postUrl(id: String) = baseUrl.toHttpUrl().newBuilder().addQueryParameter("p", id).build().toString()
 
