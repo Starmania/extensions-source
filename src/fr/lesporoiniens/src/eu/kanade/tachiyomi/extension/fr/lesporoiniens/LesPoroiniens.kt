@@ -10,103 +10,42 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
-import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import kotlin.coroutines.cancellation.CancellationException
+import java.text.Normalizer
 
 @Source
 abstract class LesPoroiniens : KeiSource() {
 
-    companion object {
-        private const val SERIES_DATA_SELECTOR = "#series-data-placeholder"
-        private const val READER_DATA_SELECTOR = "#reader-data-placeholder"
-    }
+    private val apiUrl = "https://api.lesporoiniens.org"
 
-    override val supportsLatest = false
+    override suspend fun getPopularMangaList(page: Int): MangasPage = fetchWorks(page, "popular")
 
-    override fun OkHttpClient.Builder.configureClient(): OkHttpClient.Builder = addInterceptor { chain ->
-        val response = chain.proceed(chain.request())
-        if (response.code == 403 && response.request.url.encodedPath.startsWith("/data/series/")) {
-            val bodyString = response.peekBody(16 * 1024).string()
-            if (bodyString.contains("Accès refusé", true) || bodyString.contains("Erreur 404", true)) {
-                response.close()
-                return@addInterceptor response.newBuilder()
-                    .code(404)
-                    .message("Not Found")
-                    .build()
-            }
-        }
-        response
-    }
+    override suspend fun getLatestMangaList(page: Int): MangasPage = fetchWorks(page, "latest")
 
-    override suspend fun getPopularMangaList(page: Int): MangasPage = fetchCatalogue().toMangasPage()
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = fetchWorks(page, "popular", query.trim())
 
-    override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
-
-    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isBlank()) return getPopularMangaList(page)
-        if (page > 1) return MangasPage(emptyList(), false)
-        return catalogueSearch(trimmedQuery)
+    private suspend fun fetchWorks(page: Int, sort: String, query: String = ""): MangasPage {
+        val url = apiUrl.toHttpUrl().newBuilder()
+            .addPathSegment("works")
+            .addQueryParameter("type", "manga")
+            .addQueryParameter("sort", sort)
+            .addQueryParameter("page", page.toString())
+            .apply { if (query.isNotEmpty()) addQueryParameter("q", query) }
+            .build()
+        val works = client.get(url, Fetch.XHR).parseAs<WorksPage>()
+        return MangasPage(works.items.map { it.toSManga() }, works.hasNextPage)
     }
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host) return null
-        val direct = try {
-            val document = client.get(url, Fetch.DOCUMENT).asJsoup()
-            document.selectFirst(SERIES_DATA_SELECTOR)?.html()?.parseAs<SeriesData>()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (direct != null) return direct.toDetailedSManga()
-        val slug = url.pathSegments.firstOrNull { it.isNotEmpty() } ?: return null
-        val wanted = slugAlphanumeric(slug)
-        val match = fetchCatalogue().firstOrNull {
-            slugAlphanumeric(toSlug(it.title)) == wanted
-        } ?: return null
-        return match.toDetailedSManga()
+        val segments = url.pathSegments
+        if (segments.size < 2 || segments[0] != "oeuvres") return null
+        return fetchWork(segments[1]).toDetailedSManga()
     }
 
-    private fun slugAlphanumeric(slug: String): String = slug.lowercase().filter { it.isLetterOrDigit() }
-
-    private fun List<SeriesData>.toMangasPage(): MangasPage = MangasPage(map { it.toSManga() }, false)
-
-    private suspend fun catalogueSearch(query: String): MangasPage {
-        val matches = fetchCatalogue().filter {
-            it.title.contains(query, ignoreCase = true) ||
-                it.author?.contains(query, ignoreCase = true) == true ||
-                it.artist?.contains(query, ignoreCase = true) == true ||
-                it.alternativeTitles?.any { title -> title.contains(query, ignoreCase = true) } == true
-        }
-        return matches.toMangasPage()
-    }
-
-    private suspend fun fetchCatalogue(): List<SeriesData> {
-        val config = client.get("$baseUrl/data/config.json", Fetch.XHR).parseAs<ConfigResponse>()
-        return fetchSeriesFiles(config.localSeriesFiles)
-    }
-
-    private suspend fun fetchSeriesFiles(fileNames: List<String>): List<SeriesData> = coroutineScope {
-        fileNames.map { fileName ->
-            async {
-                try {
-                    client.get("$baseUrl/data/series/$fileName", Fetch.XHR).parseAs<SeriesData>()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }.awaitAll().filterNotNull()
-    }
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl/oeuvres/${manga.url.removePrefix("/")}"
 
     override suspend fun getMangaUpdate(
         manga: SManga,
@@ -114,66 +53,45 @@ abstract class LesPoroiniens : KeiSource() {
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
-        val seriesData = document.selectFirst(SERIES_DATA_SELECTOR)!!.html().parseAs<SeriesData>()
-        return SMangaUpdate(seriesData.toDetailedSManga(), buildChapterList(seriesData))
+        val slug = resolveSlug(manga.url)
+        return SMangaUpdate(
+            manga = { fetchWork(slug).toDetailedSManga() },
+            chapters = {
+                client.get("$apiUrl/works/$slug/chapters", Fetch.XHR).parseAs<ChaptersResponse>()
+                    .groups.flatMap { it.toSChapters(slug) }
+            },
+        )
     }
 
-    private fun buildChapterList(seriesData: SeriesData): List<SChapter> {
-        val chapters = seriesData.chapters ?: return emptyList()
-        val chapterList = mutableListOf<SChapter>()
-        val multipleChapters = chapters.size > 1
-        val mangaUrl = seriesData.mangaUrl
+    private suspend fun fetchWork(slug: String): WorkDto = client.get("$apiUrl/works/$slug", Fetch.XHR).parseAs<WorkDto>()
 
-        for ((chapterNumber, chapterData) in chapters) {
-            if (chapterData.licencied) continue
-
-            val title = chapterData.title ?: ""
-            val volumeNumber = chapterData.volume ?: ""
-
-            val baseName = if (multipleChapters) {
-                buildString {
-                    if (volumeNumber.isNotBlank()) append("Vol. $volumeNumber ")
-                    append("Ch. $chapterNumber")
-                    if (title.isNotBlank()) append(" – $title")
-                }
-            } else {
-                if (title.isNotBlank()) "One Shot – $title" else "One Shot"
-            }
-
-            val chapter = SChapter.create().apply {
-                name = baseName
-                url = "$mangaUrl/$chapterNumber"
-                this.chapterNumber = chapterNumber.toFloatOrNull() ?: -1f
-                dateUpload = chapterData.lastUpdated * 1000L
-            }
-            chapterList.add(chapter)
-        }
-
-        return chapterList.sortedByDescending { it.chapterNumber }
+    override fun getChapterUrl(chapter: SChapter): String {
+        val (slug, number) = chapter.url.removePrefix("/").split('/', limit = 2)
+        return "$baseUrl/oeuvres/$slug/chapitre/$number"
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        val chapterNumber = chapter.url.trimEnd('/').substringAfterLast('/')
-        val jsonData = document.selectFirst(READER_DATA_SELECTOR)!!.html()
+        val legacySlug = chapter.url.substringBeforeLast('/')
+        val number = chapter.url.substringAfterLast('/')
+        val chapterData = client.get("$apiUrl/works/${resolveSlug(legacySlug)}/chapters/$number", Fetch.XHR)
+            .parseAs<ChapterPagesDto>()
+        return chapterData.pages.mapIndexed { index, imageUrl -> Page(index, imageUrl = imageUrl) }
+    }
 
-        val readerData = jsonData.parseAs<LocalReaderData>()
-        val chapterData = readerData.series.chapters?.get(chapterNumber)
-            ?: throw NoSuchElementException("Chapter data not found for chapter $chapterNumber")
-
-        val chapterUrl = chapterData.groups?.values?.firstOrNull()
-            ?: throw NoSuchElementException("Chapter URL not found for chapter $chapterNumber")
-
-        val imageUrls = if (chapterUrl.contains("imgchest")) {
-            val chapterId = chapterUrl.substringAfterLast("/")
-            client.get("$baseUrl/api/imgchest-chapter-pages?id=$chapterId", Fetch.XHR).parseAs<List<PageData>>()
-                .map { it.link }
-        } else {
-            client.get("$baseUrl$chapterUrl", Fetch.XHR).parseAs<List<String>>()
-        }
-        return imageUrls.mapIndexed { index, imageUrl ->
-            Page(index, imageUrl = imageUrl)
+    // Before the site's rewrite, entries were stored as "/" + the title slugified with dashes
+    // ("/jour-apres-jour"); the API knows works by its own slug ("jour_apres_jour"), so old library
+    // entries are matched on the letters and digits of their title.
+    private suspend fun resolveSlug(url: String): String {
+        if (!url.startsWith("/")) return url
+        val wanted = url.alphanumeric()
+        var page = 1
+        while (true) {
+            val works = client.get("$apiUrl/works?type=manga&sort=title&page=$page", Fetch.XHR).parseAs<WorksPage>()
+            works.items.firstOrNull { it.title.alphanumeric() == wanted }?.let { return it.slug }
+            if (!works.hasNextPage) throw Exception("Série introuvable : migrez-la vers cette même source")
+            page++
         }
     }
+
+    private fun String.alphanumeric(): String = Normalizer.normalize(lowercase(), Normalizer.Form.NFD).filter { it in 'a'..'z' || it in '0'..'9' }
 }

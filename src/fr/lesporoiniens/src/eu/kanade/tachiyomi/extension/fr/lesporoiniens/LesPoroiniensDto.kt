@@ -1,175 +1,107 @@
 package eu.kanade.tachiyomi.extension.fr.lesporoiniens
 
+import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
-import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerialName
+import keiyoushi.utils.tryParse
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.MapSerializer
-import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.descriptors.PrimitiveKind
-import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
-import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.encoding.Decoder
-import kotlinx.serialization.encoding.Encoder
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonDecoder
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonTransformingSerializer
-import kotlinx.serialization.json.longOrNull
-
-object SafeLongDeserializer : KSerializer<Long> {
-    override val descriptor: SerialDescriptor =
-        PrimitiveSerialDescriptor("SafeLong", PrimitiveKind.LONG)
-
-    override fun serialize(encoder: Encoder, value: Long) {
-        encoder.encodeLong(value)
-    }
-
-    override fun deserialize(decoder: Decoder): Long {
-        val jsonDecoder = decoder as? JsonDecoder ?: return try {
-            decoder.decodeLong()
-        } catch (_: Exception) {
-            0L
-        }
-
-        return try {
-            val element = jsonDecoder.decodeJsonElement()
-            when (element) {
-                is JsonPrimitive -> {
-                    element.longOrNull ?: element.content.toLongOrNull() ?: 0L
-                }
-
-                else -> 0L
-            }
-        } catch (_: Exception) {
-            0L
-        }
-    }
-}
+import kotlin.time.Instant
 
 @Serializable
-class ConfigResponse(
-    @SerialName("LOCAL_SERIES_FILES")
-    val localSeriesFiles: List<String>,
-)
-
-@Serializable
-class SeriesData(
-    val title: String,
-    val description: String?,
-    val artist: String?,
-    val author: String?,
-    val cover: String?,
-    val tags: List<String>?,
-    @SerialName("release_status")
-    val releaseStatus: String?,
-    @SerialName("alternative_titles")
-    val alternativeTitles: List<String>?,
-    @Serializable(with = ChaptersAsMapSerializer::class)
-    val chapters: Map<String, ChapterData>?,
-)
-
-@Serializable
-class ChapterData(
-    val title: String?,
-    val volume: String?,
-    @SerialName("last_updated")
-    @Serializable(with = SafeLongDeserializer::class)
-    val lastUpdated: Long = 0L,
-    val licencied: Boolean = false,
-    val groups: Map<String, String>?,
-)
-
-@Serializable
-class LocalReaderData(
-    val series: LocalSeriesData,
-)
-
-@Serializable
-class LocalSeriesData(
-    @Serializable(with = ChaptersAsMapSerializer::class)
-    val chapters: Map<String, ChapterData>? = null,
-)
-
-object ChaptersAsMapSerializer : JsonTransformingSerializer<Map<String, ChapterData>>(
-    MapSerializer(String.serializer(), ChapterData.serializer()),
+class WorksPage(
+    val items: List<WorkDto>,
+    private val total: Int,
+    private val page: Int,
+    private val limit: Int,
 ) {
-    override fun transformDeserialize(element: JsonElement): JsonElement {
-        if (element is JsonArray) {
-            return JsonObject(
-                element.mapIndexed { index, item ->
-                    (index + 1).toString() to item
-                }.toMap(),
-            )
-        }
-        return element
-    }
+    val hasNextPage get() = page * limit < total
 }
 
 @Serializable
-class PageData(
-    val link: String,
+class WorkDto(
+    val slug: String,
+    val title: String,
+    private val coverUrl: String?,
+    private val altTitles: List<String>?,
+    private val author: String?,
+    private val artist: String?,
+    private val description: String?,
+    private val tags: List<String>?,
+    private val status: String,
+) {
+    fun toSManga() = SManga(
+        url = slug,
+        title = title,
+        thumbnailUrl = coverUrl,
+    )
+
+    fun toDetailedSManga() = SManga(
+        url = slug,
+        title = title,
+        altTitles = altTitles.orEmpty(),
+        thumbnailUrl = coverUrl,
+        author = author,
+        artist = artist,
+        description = description,
+        genres = tags.orEmpty(),
+        status = when (status) {
+            "en_cours" -> SManga.Status.ONGOING
+            "termine" -> SManga.Status.COMPLETED
+            "en_pause" -> SManga.Status.ON_HIATUS
+            else -> SManga.Status.UNKNOWN
+        },
+    )
+}
+
+@Serializable
+class ChaptersResponse(
+    val groups: List<ChapterGroup>,
 )
 
-val SeriesData.mangaUrl: String
-    get() = "/${toSlug(title)}"
-
-fun SeriesData.toSManga(): SManga = SManga.create().apply {
-    title = this@toSManga.title
-    artist = this@toSManga.artist
-    author = this@toSManga.author
-    thumbnailUrl = this@toSManga.cover
-    url = this@toSManga.mangaUrl
+@Serializable
+class ChapterGroup(
+    private val volume: String?,
+    private val chapters: List<ChapterDto>,
+) {
+    fun toSChapters(slug: String) = chapters.map { it.toSChapter(slug, volume) }
 }
 
-fun SeriesData.toDetailedSManga(): SManga = toSManga().apply {
-    val baseDescription = this@toDetailedSManga.description.let {
-        if (it?.contains("Pas de synopsis", ignoreCase = true) == true) null else it
-    }
-
-    val altTitles = this@toDetailedSManga.alternativeTitles
-    description = if (!altTitles.isNullOrEmpty()) {
-        buildString {
-            if (!baseDescription.isNullOrBlank()) {
-                append(baseDescription)
-                append("\n\n")
-            }
-            append("Alternative Titles:\n")
-            append(altTitles.joinToString("\n") { "• $it" })
-        }
-    } else {
-        baseDescription
-    }
-
-    genres = this@toDetailedSManga.tags.orEmpty()
-    status = when (this@toDetailedSManga.releaseStatus) {
-        "En cours" -> SManga.Status.ONGOING
-        "Finis", "Fini" -> SManga.Status.COMPLETED
-        else -> SManga.Status.UNKNOWN
-    }
+@Serializable
+class ChapterDto(
+    private val number: String,
+    private val label: String?,
+    private val title: String?,
+    private val publishedAt: String,
+    private val locked: Boolean,
+    private val vipUntil: String?,
+    private val views: Long?,
+    private val teams: List<TeamDto>,
+) {
+    fun toSChapter(slug: String, volume: String?) = SChapter(
+        url = "$slug/$number",
+        name = buildString {
+            if (volume != null) append("Vol. $volume ")
+            append(label ?: "Ch. $number")
+            if (!title.isNullOrBlank()) append(" – $title")
+        },
+        volume = volume?.toIntOrNull(),
+        number = number.toDoubleOrNull(),
+        scanlators = teams.map { it.name },
+        dateUpload = Instant.tryParse(publishedAt),
+        contentAccess = when {
+            vipUntil != null -> SChapter.ContentAccess.Scheduled(Instant.parse(vipUntil))
+            locked -> SChapter.ContentAccess.Locked
+            else -> SChapter.ContentAccess.Open
+        },
+        stats = SChapter.Stats(views = views),
+    )
 }
 
-private val accentsMap = mapOf(
-    'à' to 'a', 'á' to 'a', 'â' to 'a', 'ä' to 'a', 'ã' to 'a',
-    'è' to 'e', 'é' to 'e', 'ê' to 'e', 'ë' to 'e',
-    'ì' to 'i', 'í' to 'i', 'î' to 'i', 'ï' to 'i',
-    'ò' to 'o', 'ó' to 'o', 'ô' to 'o', 'ö' to 'o', 'õ' to 'o',
-    'ù' to 'u', 'ú' to 'u', 'û' to 'u', 'ü' to 'u',
-    'ç' to 'c', 'ñ' to 'n',
+@Serializable
+class TeamDto(
+    val name: String,
 )
 
-private val nonSlugChars = Regex("[^a-z0-9\\s-]")
-private val whitespace = Regex("\\s")
-
-fun toSlug(input: String?, slugSeparator: String = "-"): String {
-    if (input == null) return ""
-
-    return input
-        .lowercase()
-        .map { accentsMap[it] ?: it }
-        .joinToString("")
-        .replace(nonSlugChars, "")
-        .replace(whitespace, slugSeparator)
-}
+@Serializable
+class ChapterPagesDto(
+    val pages: List<String>,
+)
