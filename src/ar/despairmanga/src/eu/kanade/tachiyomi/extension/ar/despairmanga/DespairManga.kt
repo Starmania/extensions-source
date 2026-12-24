@@ -55,8 +55,8 @@ abstract class DespairManga : KeiSource() {
 
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host || url.pathSegments.firstOrNull() != "series") return null
-        val slug = url.pathSegments.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: return null
-        return getWork(slug)?.toSManga()
+        val segment = url.pathSegments.drop(1).firstOrNull { it.isNotEmpty() && it !in TYPE_SEGMENTS } ?: return null
+        return getWork(segment.replace(URL_CODE_SUFFIX, ""))?.toSManga()
     }
 
     override fun getMangaUrl(manga: SManga) = "$baseUrl/series/${manga.slug}"
@@ -64,10 +64,10 @@ abstract class DespairManga : KeiSource() {
     // entries saved by the old WordPress source still use /manga/{slug}/ as url
     private val SManga.slug get() = baseUrl.toHttpUrl().resolve(url)!!.pathSegments.last { it.isNotEmpty() }
 
-    private suspend fun getWork(slug: String): WorkDto? {
+    private suspend fun getWork(key: String): WorkDto? {
         val url = "$apiUrl/manga_works".toHttpUrl().newBuilder()
             .addQueryParameter("select", WORK_COLUMNS)
-            .addQueryParameter("slug", "eq.$slug")
+            .addQueryParameter("or", "(id.eq.$key,slug.eq.$key)")
             .addQueryParameter("limit", "1")
             .build()
         return client.get(url, apiHeaders, Fetch.XHR).parseAs<List<WorkDto>>().firstOrNull()
@@ -118,5 +118,9 @@ abstract class DespairManga : KeiSource() {
         private const val ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzkwMzczMDE4LCJleHAiOjE5NDgwNTMwMTh9.xYgAlC_9SuUCdzdff6wBYGWzYFmAI9apP_mk4DCPaVI"
         private const val WORK_COLUMNS = "id,slug,title_ar,title_en,cover_url,genres,synopsis,status,author_or_studio"
         private const val PAGE_SIZE = 24
+
+        // site links are /series/[type/]{slug or id}[-{url_code}], url_code being six digits and a letter
+        private val TYPE_SEGMENTS = setOf("manga", "manhwa")
+        private val URL_CODE_SUFFIX = Regex("""-\d{6}[a-z]$""")
     }
 }
