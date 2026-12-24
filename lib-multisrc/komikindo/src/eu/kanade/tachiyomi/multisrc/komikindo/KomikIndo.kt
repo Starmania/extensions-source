@@ -48,11 +48,12 @@ abstract class KomikIndo : KeiSource() {
         val pagePath = if (page > 1) "page/$page/" else ""
         val url = "$baseUrl/$mangaListPath/$pagePath".toHttpUrl().newBuilder().apply(params).build()
         val document = client.get(url, Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select("div.animepost").map { element ->
+        // KomikIndo moved to a new layout (k3-card); BacaKomik still serves the old one (animepost)
+        val mangas = document.select("div.animepost, article.k3-card").map { element ->
             SManga.create().apply {
-                setUrlWithoutDomain(element.selectFirst("div.animposx > a")!!.absUrl("href"))
-                title = element.selectFirst(".tt")!!.text()
-                thumbnailUrl = element.selectFirst("div.limit img")?.imgAttr()
+                setUrlWithoutDomain(element.selectFirst("div.animposx > a, a.k3-picture")!!.absUrl("href"))
+                title = element.selectFirst(".tt, .k3-copy h3")!!.text()
+                thumbnailUrl = element.selectFirst("div.limit img, .k3-pic img")?.imgAttr()
             }
         }
         return MangasPage(mangas, document.selectFirst("a.next.page-numbers") != null)
@@ -78,19 +79,19 @@ abstract class KomikIndo : KeiSource() {
 
     private fun parseDetails(document: Document) = SManga.create().apply {
         title = document.selectFirst("h1.entry-title")!!.text().removePrefix("Komik").trim()
-        thumbnailUrl = document.selectFirst(".thumb img")?.imgAttr()?.substringBefore("?")
+        thumbnailUrl = document.selectFirst(".thumb img, .ks-cover img")?.imgAttr()?.substringBefore("?")
         author = document.info("Author", "Pengarang")
         artist = document.info("Artis", "Ilustrator")
-        genres = document.select(".infox .genre-info a, .infox .spe span:has(> b:matchesOwn(^(Grafis|Tema|Konten|Jenis Komik):)) a")
+        genres = document.select(".infox .genre-info a, .ks-genres a, :is(.infox .spe, .ks-facts) span:has(> b:matchesOwn(^(Grafis|Tema|Konten|Jenis Komik):)) a")
             .map { it.text() }
         status = parseStatus(document.info("Status"))
         description = MarkdownDescription.Builder()
-            .description(document.select("div.desc > .entry-content-single p").text().substringAfter("bercerita tentang "))
+            .description(document.select("div.desc > .entry-content-single p, #sinopsis p").text().substringAfter("bercerita tentang "))
             .altTitles(document.info("Judul Alternatif")?.split(", ").orEmpty(), "Judul Alternatif")
             .build()
     }
 
-    private fun Document.info(vararg labels: String) = labels.firstNotNullOfOrNull { selectFirst(".infox .spe span:has(> b:containsOwn($it))") }
+    private fun Document.info(vararg labels: String) = labels.firstNotNullOfOrNull { selectFirst(":is(.infox .spe, .ks-facts) span:has(> b:containsOwn($it))") }
         ?.text()?.substringAfter(':')?.trim()?.ifEmpty { null }
 
     private fun parseStatus(status: String?): SManga.Status {
@@ -112,7 +113,7 @@ abstract class KomikIndo : KeiSource() {
         }
     }
 
-    private fun parseChapterDate(date: String): Long = if (date.contains("yang lalu")) {
+    private fun parseChapterDate(date: String): Long = if (date.endsWith("lalu")) {
         val value = date.substringBefore(' ').trim().toIntOrNull() ?: return 0L
         val calendar = Calendar.getInstance()
         when {
