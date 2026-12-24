@@ -11,126 +11,34 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.escapeMarkdown
 import keiyoushi.utils.tryParseDate
+import okhttp3.HttpUrl
 import java.time.format.DateTimeFormatter
 
-private val dateFormat = DateTimeFormatter.ofPattern("d.M.yyyy")
+private val dateFormat = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
 @Source
 abstract class ChaosTrad : KeiSource() {
 
     override val supportsLatest = false
 
-    private fun normalizeSeriesTitle(rawTitle: String): String = rawTitle
-        .removePrefix("Chapitre de ")
-        .removePrefix("Voir le chapitre ")
-        .substringBeforeLast(" #")
-        .trim()
-
-    private fun formatChapterName(chapterNumber: Float): String {
-        val number = if (chapterNumber >= 0f && chapterNumber % 1f == 0f) {
-            chapterNumber.toInt().toString()
-        } else if (chapterNumber >= 0f) {
-            chapterNumber.toString()
-        } else {
-            "?"
-        }
-        return "#$number"
-    }
-
-    // ========================= Catalog helper =============================
-
-    /**
-     * Builds the series list by reading the comics navigation menu.
-     * Collection links (/search/...) are followed to discover their constituent series.
-     */
+    // The whole catalogue is one page, grouped into series rows.
     private suspend fun parseCatalog(): List<SManga> {
-        val mangaList = mutableListOf<SManga>()
-        val addedUrls = mutableSetOf<String>()
-
-        val document = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
-        val submenu = document.selectFirst("#comics-main")?.nextElementSibling()
-
-        submenu?.select("a[href]")?.forEach { link ->
-            val href = link.attr("href").trim()
-            val title = normalizeSeriesTitle(link.attr("title"))
-
-            when {
-                href.startsWith("/comics/") -> {
-                    if (addedUrls.add(href)) {
-                        mangaList.add(
-                            SManga.create().apply {
-                                this.title = title
-                                this.url = href
-                            },
-                        )
-                    }
-                }
-                href.startsWith("/search/") -> {
-                    // May be a collection page or a redirect to a single series
-                    val subResponse = client.get("$baseUrl$href", Fetch.DOCUMENT)
-                    val finalPath = subResponse.request.url.encodedPath
-                    val subDoc = subResponse.asJsoup()
-
-                    if (finalPath.startsWith("/search/")) {
-                        // True collection page: each a.comic-link leads to a series
-                        subDoc.select("a.comic-link[href]").forEach { colLink ->
-                            val colHref = colLink.absUrl("href").removePrefix(baseUrl)
-                            val seriesPath = when {
-                                colHref.startsWith("/comics/") -> {
-                                    val slug = colHref.split("/").getOrNull(2) ?: return@forEach
-                                    "/comics/$slug"
-                                }
-                                colHref.startsWith("/search/") -> colHref
-                                else -> return@forEach
-                            }
-                            if (addedUrls.add(seriesPath)) {
-                                val seriesTitle = normalizeSeriesTitle(colLink.attr("title"))
-                                mangaList.add(
-                                    SManga.create().apply {
-                                        this.title = seriesTitle
-                                        this.url = seriesPath
-                                    },
-                                )
-                            }
-                        }
-                    } else {
-                        // Redirected to a series or reader page
-                        val parts = finalPath.split("/")
-                        val seriesPath = if (parts.size >= 4 && parts[1] == "comics") {
-                            "/comics/${parts[2]}"
-                        } else {
-                            finalPath
-                        }
-                        if (addedUrls.add(seriesPath)) {
-                            val seriesTitle = normalizeSeriesTitle(
-                                subDoc.selectFirst("h1")?.text()?.trim()
-                                    ?: subDoc.selectFirst("title")?.text().orEmpty(),
-                            ).ifBlank { title }
-                            mangaList.add(
-                                SManga.create().apply {
-                                    this.title = seriesTitle
-                                    this.url = seriesPath
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+        val document = client.get("$baseUrl/comics", Fetch.DOCUMENT).asJsoup()
+        return document.select("div.series-row").mapNotNull { row ->
+            val listUrl = row.selectFirst("a.btn-pill--series")?.attr("href") ?: return@mapNotNull null
+            SManga(
+                url = seriesPath(listUrl),
+                title = row.selectFirst("h3.series-title")!!.text(),
+                thumbnailUrl = row.select("img.chapter-thumb__image").lastOrNull()?.absUrl("src"),
+            )
         }
-
-        return mangaList
     }
-
-    // ============================ Popular =================================
 
     override suspend fun getPopularMangaList(page: Int): MangasPage = MangasPage(parseCatalog(), false)
 
-    // ============================ Latest ==================================
-
     override suspend fun getLatestMangaList(page: Int): MangasPage = throw UnsupportedOperationException()
-
-    // ============================ Search ==================================
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
         val trimmedQuery = query.trim()
@@ -139,9 +47,19 @@ abstract class ChaosTrad : KeiSource() {
         return MangasPage(results, false)
     }
 
-    // ============================ Details =================================
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        val segments = url.pathSegments
+        if (segments.getOrNull(0) != "comics") return null
+        val slug = segments.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return null
+        val manga = SManga(url = "/comics/$slug", title = "")
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
+        manga.title = document.selectFirst("h1.sl-hero__title")?.text() ?: return null
+        return manga
+    }
 
-    override fun getMangaUrl(manga: SManga): String = "$baseUrl${manga.url.substringBefore("?")}"
+    // Stored as /comics/<slug>, the form earlier versions saved; the chapter list lives at /comics/<slug>/liste,
+    // while /comics/<slug> alone redirects to the reader for single-chapter series.
+    override fun getMangaUrl(manga: SManga): String = "$baseUrl${manga.url}/liste"
 
     override suspend fun getMangaUpdate(
         manga: SManga,
@@ -149,55 +67,30 @@ abstract class ChaosTrad : KeiSource() {
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val response = client.get("$baseUrl${manga.url}", Fetch.DOCUMENT)
-        val finalPath = response.request.url.encodedPath
-        val document = response.asJsoup()
+        val document = client.get(getMangaUrl(manga), Fetch.DOCUMENT).asJsoup()
+        val cards = document.select("a.sl-card")
 
-        // Series list page has <h1>; reader pages have a <title>
-        manga.title = normalizeSeriesTitle(
-            document.selectFirst("h1")?.text()?.trim()
-                ?: document.selectFirst("title")?.text().orEmpty(),
-        )
-        // Cover: first chapter thumbnail on a series list page, or first page on a reader page
-        manga.thumbnailUrl = document.selectFirst("a.comic-link img[src*='_thumbnail']")?.absUrl("src")
-            ?: document.selectFirst("img.comic-image")?.absUrl("src")
+        manga.title = document.selectFirst("h1.sl-hero__title")!!.text()
+        manga.description = document.selectFirst("p.sl-hero__desc")?.text()?.ifBlank { null }?.escapeMarkdown()
+        manga.thumbnailUrl = cards.lastOrNull()?.selectFirst("img")?.absUrl("src")
 
-        val chapterLinks = document.select("a.comic-link")
-
-        // Single chapter series
-        if (chapterLinks.isEmpty()) {
-            val chapterNum = finalPath.substringAfterLast("/").toFloatOrNull() ?: 1f
-            val chapter = SChapter.create().apply {
-                name = formatChapterName(chapterNum)
-                url = finalPath
-                chapterNumber = chapterNum
-            }
-            return SMangaUpdate(manga, listOf(chapter))
+        val chapterList = cards.map { card ->
+            SChapter(
+                url = card.attr("href"),
+                name = card.selectFirst(".sl-card__number")!!.text(),
+                dateUpload = dateFormat.tryParseDate(card.selectFirst(".sl-card__date")?.text()),
+            )
         }
-
-        // Multi-chapter series: parse chapter cards
-        val chapterList = chapterLinks.map { link ->
-            val href = link.attr("href").trim()
-            val chapterNum = href.substringAfterLast("/").toFloatOrNull() ?: -1f
-            SChapter.create().apply {
-                name = formatChapterName(chapterNum)
-                url = href
-                chapterNumber = chapterNum
-                dateUpload = dateFormat.tryParseDate(link.selectFirst("p.release-date")?.text())
-            }
-        }.sortedByDescending { it.chapterNumber }
 
         return SMangaUpdate(manga, chapterList)
     }
 
-    // ============================= Pages ==================================
-
-    override fun getChapterUrl(chapter: SChapter): String = "$baseUrl${chapter.url}"
-
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val document = client.get("$baseUrl${chapter.url}", Fetch.DOCUMENT).asJsoup()
-        return document.select("img.comic-image").mapIndexed { index, img ->
-            Page(index, imageUrl = img.absUrl("src"))
+        return document.select("div.page-container[data-src]").mapIndexed { index, page ->
+            Page(index, imageUrl = page.absUrl("data-src"))
         }
     }
+
+    private fun seriesPath(listUrl: String): String = "/comics/" + listUrl.removePrefix("/comics/").substringBefore("/")
 }
