@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.ar.mangadar
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 
 @Serializable
 data class SearchResponse(
@@ -14,4 +15,9 @@ data class SearchMangaItemDto(
     val title: String,
     val url: String,
     val cover: String,
+)
+
+@Serializable
+class ChaptersDto(
+    val rows: List<JsonArray>,
 )

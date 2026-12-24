@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.ar.mangadar
 
+import android.util.Base64
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
@@ -96,7 +97,10 @@ abstract class MangaDar : KeiSource() {
         val slug = url.pathSegments.last { it.isNotEmpty() }
         if (slug.isBlank() || slug == "page") return null
         val response = client.get(url, Fetch.DOCUMENT)
-        return parseMangaDetails(response)
+        return parseMangaDetailsFromDoc(response.asJsoup()).apply {
+            this.url = slug
+            initialized = true
+        }
     }
 
     override suspend fun getMangaUpdate(
@@ -121,8 +125,9 @@ abstract class MangaDar : KeiSource() {
         val url = "$baseUrl${chapter.url}".toHttpUrl()
         val response = client.get(url, Fetch.DOCUMENT)
         val doc = response.asJsoup()
-        return doc.select(".reader-page img").mapIndexed { index, img ->
-            val imageUrl = img.attr("src").ifBlank { img.attr("data-src") }
+        // The reader fills src from data-mds (base64 of a signed image URL) in JS
+        return doc.select(".reader-page img[data-mds]").mapIndexed { index, img ->
+            val imageUrl = String(Base64.decode(img.attr("data-mds"), Base64.DEFAULT))
             Page(index, imageUrl = imageUrl)
         }
     }
@@ -181,11 +186,6 @@ abstract class MangaDar : KeiSource() {
         return MangasPage(mangas, hasNextPage)
     }
 
-    private fun parseMangaDetails(response: Response): SManga {
-        val doc = response.asJsoup()
-        return parseMangaDetailsFromDoc(doc)
-    }
-
     private fun parseMangaDetailsFromDoc(doc: Document): SManga = SManga.create().apply {
         title = doc.select("h1").text()
         description = doc.select("meta[name=description]").attr("content")
@@ -215,27 +215,14 @@ abstract class MangaDar : KeiSource() {
     }
 
     private fun parseChaptersFromDoc(doc: Document): List<SChapter> {
-        val containers = doc.select("div[x-data]")
-        for (container in containers) {
-            val xData = container.attr("x-data")
-            val rowsStart = xData.indexOf("rows:")
-            if (rowsStart != -1) {
-                val bracketStart = xData.indexOf("[", rowsStart)
-                val bracketEnd = findMatchingBracket(xData, bracketStart)
-                if (bracketStart != -1 && bracketEnd != -1) {
-                    val rowsJson = xData.substring(bracketStart, bracketEnd + 1)
-                    return parseRowsJson(rowsJson)
-                }
-            }
-        }
-        return emptyList()
+        val json = doc.selectFirst("script#mdg-manga-chapters-json")?.data()
+            ?: error("Chapter list not found")
+        return parseRows(json.parseAs<ChaptersDto>().rows)
     }
 
-    private fun parseRowsJson(rowsJson: String): List<SChapter> {
-        // Parse the compact array format: [[id, number, url, timestamp, num], ...]
-        val rows = rowsJson.parseAs<JsonArray>()
-        return rows.mapNotNull { element ->
-            val row = element as? JsonArray ?: return@mapNotNull null
+    // Each row is [id, number, url, timestamp, num]
+    private fun parseRows(rows: List<JsonArray>): List<SChapter> {
+        return rows.mapNotNull { row ->
             if (row.size < 4) return@mapNotNull null
 
             val chapterNumber = (row[1] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -251,20 +238,5 @@ abstract class MangaDar : KeiSource() {
                 dateUpload = timestamp * 1000
             }
         }
-    }
-
-    private fun findMatchingBracket(str: String, startIndex: Int): Int {
-        if (startIndex < 0 || startIndex >= str.length) return -1
-        var depth = 0
-        for (i in startIndex until str.length) {
-            when (str[i]) {
-                '[' -> depth++
-                ']' -> {
-                    depth--
-                    if (depth == 0) return i
-                }
-            }
-        }
-        return -1
     }
 }
