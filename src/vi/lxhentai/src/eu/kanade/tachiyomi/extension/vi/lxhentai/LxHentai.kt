@@ -259,27 +259,52 @@ abstract class LxHentai : KeiSource() {
     private fun decodeHtmlEntities(text: String): String = Parser.unescapeEntities(text, false)
 
     /** Extracts the viewer keys nested inside hex-encoded JS layers
-     * (`var _x = ["hex", ...]`). Walks up to 4 layers; 2 are used today.
-     * `__lxMfkey` is returned with `\/` unescaped; the Turnstile action/nonce
-     * are required for the viewer unlock token. */
+     * (`var _x = ["hex", ...]`). Walks up to 4 layers; the site serves 1 or 2.
+     * The Turnstile action/nonce are required for the viewer unlock token. */
     private fun extractViewerConfig(html: String): ViewerConfig? {
         var candidates = listOf(html)
         repeat(4) {
             val next = mutableListOf<String>()
             for (text in candidates) {
-                mfKeyRegex.find(text)?.let { match ->
-                    return ViewerConfig(
-                        mfKey = match.groupValues[1].replace("\\/", "/"),
-                        turnstileAction = tsActionRegex.find(text)?.groupValues?.get(1),
-                        turnstileCData = tsNonceRegex.find(text)?.groupValues?.get(1),
-                    )
-                }
+                parseViewerConfig(text)?.let { return it }
                 next.addAll(decodeHexPayloads(text))
             }
             if (next.isEmpty()) return null
             candidates = next
         }
         return null
+    }
+
+    /** The keys are assigned as `__lxV.m = _a + _b.split('').reverse().join('') + _c`
+     * or `[_a, _b, ...].join('')`, every `_x` being a `String.fromCharCode(...)` var.
+     * Which pieces are reversed and which form is used change on every request. */
+    private fun parseViewerConfig(js: String): ViewerConfig? {
+        val fields = viewerFieldRegex.findAll(js)
+            .map { it.groupValues[1] to it.groupValues[2] }
+            .distinctBy { it.first }
+            .toMap()
+        val mfKeyExpr = fields["m"] ?: return null
+        val pieces = charCodeVarRegex.findAll(js).associate { match ->
+            match.groupValues[1] to match.groupValues[2].split(',')
+                .map { it.trim().toInt().toChar() }
+                .joinToString("")
+        }
+
+        fun evaluate(expr: String): String? = buildString {
+            val terms = expr.trim().removePrefix("[").removeSuffix("].join('')").split('+', ',')
+            for (term in terms) {
+                val trimmed = term.trim()
+                val name = trimmed.removeSuffix(".split('').reverse().join('')")
+                val value = pieces[name] ?: return null
+                append(if (name.length != trimmed.length) value.reversed() else value)
+            }
+        }
+
+        return ViewerConfig(
+            mfKey = evaluate(mfKeyExpr) ?: return null,
+            turnstileAction = fields["t"]?.let(::evaluate),
+            turnstileCData = fields["u"]?.let(::evaluate),
+        )
     }
 
     /** Finds `var _x = ["hex", ...]` arrays, decodes each to a JS layer.
@@ -522,9 +547,8 @@ abstract class LxHentai : KeiSource() {
     private val csrfTokenRegex = Regex("""var\s+csrf_token\s*=\s*'([^']+)'""")
     private val wireInitialDataRegex = Regex("""wire:initial-data="((?:[^"\\]|\\.)*)"""")
     private val recaptchaRegex = Regex("""var\s+recaptcha\s*=\s*'([^']+)'""")
-    private val mfKeyRegex = Regex("""__lxMfkey\s*=\s*"([^"]+)"""")
-    private val tsActionRegex = Regex("""__lxTsAction\s*=\s*"([^"]+)"""")
-    private val tsNonceRegex = Regex("""__lxTsNonce\s*=\s*"([^"]+)"""")
+    private val viewerFieldRegex = Regex("""__lxV\.([mtu])\s*=(?!=)\s*([^;]+);""")
+    private val charCodeVarRegex = Regex("""var\s+(_\w+)\s*=\s*String\.fromCharCode\(([\d,\s]+)\)""")
     private val arrayStartRegex = Regex("""var\s+_\w+\s*=\s*\[""")
     private val backgroundUrlRegex = Regex("""background-image:\s*url\(['"]?([^'")]+)""", RegexOption.IGNORE_CASE)
     private val genreSlugRegex = Regex("""toggleGenre\('([^']+)'\)""")
