@@ -114,9 +114,26 @@ class Cover(
     val url: String?,
 )
 
+@Suppress("unused")
+@Serializable
+class SlugVariables(
+    private val slug: String,
+)
+
+@Serializable
+class ComicBySlugResponse(
+    val comic: Comic?,
+)
+
 @Serializable
 class SearchResponse(
-    val search: List<Comic>,
+    val searchComics: SearchComics,
+)
+
+@Serializable
+class SearchComics(
+    val comics: List<Comic>,
+    val hasNextPage: Boolean,
 )
 
 @Serializable

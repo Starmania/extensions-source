@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Headers
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
@@ -112,10 +113,22 @@ abstract class Emaqi :
                     ),
                 ),
             ),
-        ).parseGraphQLAs<SearchResponse>()
-        val mangas = result.search.map { it.toSManga() }
-        val hasNextPage = mangas.size == SEARCH_LIMIT
-        return MangasPage(mangas, hasNextPage)
+        ).parseGraphQLAs<SearchResponse>().searchComics
+        return MangasPage(result.comics.map { it.toSManga() }, result.hasNextPage)
+    }
+
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        if (url.host != domain || url.pathSegments.size < 2 || url.pathSegments[0] != "manga") return null
+        return client.post(
+            url = apiUrl,
+            headers = apiHeaders(),
+            fetch = Fetch.XHR,
+            body = graphQLBody(
+                query = COMIC_BY_SLUG_QUERY,
+                operationName = "FetchComicBySlug",
+                variables = SlugVariables(url.pathSegments[1]),
+            ),
+        ).parseGraphQLAs<ComicBySlugResponse>().comic?.toSManga()
     }
 
     override fun getFilterList(data: JsonElement?) = FilterList(
