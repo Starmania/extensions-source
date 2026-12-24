@@ -28,12 +28,14 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.SecureRandom
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 
 @Source
 abstract class ReadToon : KeiSource() {
 
     override suspend fun getPopularMangaList(page: Int): MangasPage {
-        val query = StatsQuery("views", START_DATE, Clock.System.now().toString(), "desc", page, PAGE_SIZE, CONTENT_TYPE)
+        val now = Clock.System.now()
+        val query = StatsQuery("views", (now - STATS_RANGE).toString(), now.toString(), "desc", page, PAGE_SIZE, CONTENT_TYPE)
         return trpcGet<ContentListDto>("contentStats.getStats", TrpcInput(query, DATE_META).toJsonString()).toMangasPage()
     }
 
@@ -129,7 +131,9 @@ abstract class ReadToon : KeiSource() {
 
         // Novels are left out: their chapters are text
         private const val CONTENT_TYPE = "manga"
-        private const val START_DATE = "2000-01-01T00:00:00.000Z"
+
+        // The stats endpoint rejects a range longer than 30 days
+        private val STATS_RANGE = 30.days
         private val DATE_META = TrpcMeta(mapOf("startDate" to listOf("Date"), "endDate" to listOf("Date")))
         private const val KEY_PASSPHRASE = "<rect width=\"100\" height=\"100\" x=\"50\" y=\"50\" fill=\"purple\" /> "
         private val SALTED = "Salted__".encodeToByteArray()
