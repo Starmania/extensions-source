@@ -4,4 +4,6 @@ import eu.kanade.tachiyomi.multisrc.mangathemesia.MangaThemesia
 import keiyoushi.annotation.Source
 
 @Source
-abstract class ArenaScans : MangaThemesia()
+abstract class ArenaScans : MangaThemesia() {
+    override fun searchMangaSelector() = "li.mrc-title"
+}
