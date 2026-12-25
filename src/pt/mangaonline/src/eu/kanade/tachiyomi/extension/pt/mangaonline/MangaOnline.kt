@@ -43,7 +43,7 @@ abstract class MangaOnline : KeiSource() {
     }
 
     private fun Document.toMangasPage(): MangasPage {
-        val mangas = select("article.home-manga-card, .manga-card").map { card ->
+        val mangas = select("article.manga-card-modern, .manga-card").map { card ->
             SManga.create().apply {
                 setUrlWithoutDomain(card.selectFirst("a[href*=/manga/]")!!.absUrl("href"))
                 title = card.selectFirst("h3")!!.text()
