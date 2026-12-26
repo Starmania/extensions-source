@@ -87,7 +87,7 @@ abstract class Yurivan : KeiSource() {
         val series = rsc.extractNextJsRsc<LdJsonScript> { element ->
             element is JsonObject &&
                 (element["type"] as? JsonPrimitive)?.content == "application/ld+json" &&
-                (element["children"] as? JsonPrimitive)?.content?.contains("\"ComicSeries\"") == true
+                (element["children"] as? JsonPrimitive)?.content?.let { "\"ComicSeries\"" in it || "/ComicStory\"" in it } == true
         }!!.children.parseAs<ComicSeriesDto>()
         val chapterList = rsc.extractNextJsRsc<ChapterListDto>()!!
         return SMangaUpdate(series.toSManga(manga.url), chapterList.toSChapters())
