@@ -32,6 +32,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Response
 import org.jsoup.Jsoup
 
@@ -43,6 +44,8 @@ abstract class MangaPlaza :
     private val preferences by getPreferencesLazy()
 
     override fun OkHttpClient.Builder.configureClient() = apply {
+        // CloudFront redirects OkHttp's HTTP/2 requests to /sorry/maintenance; HTTP/1.1 is served.
+        protocols(listOf(Protocol.HTTP_1_1))
         addInterceptor(SpeedBinbInterceptor())
         addCookie("mp_over18_agreement" to "ON")
     }
