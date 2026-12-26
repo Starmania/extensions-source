@@ -8,6 +8,7 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.comicTypeLanguage
+import keiyoushi.utils.toMarkdown
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -36,21 +37,20 @@ abstract class Shirodoujin : ZManga() {
     }
 
     override fun mangaDetailsParse(document: Document): SManga = SManga.create().apply {
-        title = document.selectFirst(".series-main-title")!!.text()
+        val (type, statusText) = document.select(".series-subline span:not(.series-subline-divider)").eachText()
+        title = document.selectFirst("h1.series-title")!!.text()
         thumbnailUrl = document.selectFirst(".series-cover-card img")?.attr("abs:src")
-        author = document.selectFirst(".series-meta-item:has(b:contains(Author)) span")?.text()
-        artist = document.selectFirst(".series-meta-item:has(b:contains(Artist)) span")?.text()
-        status = when (document.selectFirst(".series-badges .status")?.text()?.lowercase()) {
+        author = document.selectFirst(".series-creators dt:contains(Author) + dd")?.text()
+        status = when (statusText.lowercase()) {
             "ongoing" -> SManga.Status.ONGOING
             "completed" -> SManga.Status.COMPLETED
             else -> SManga.Status.UNKNOWN
         }
-        val type = document.selectFirst(".series-badges .type")?.text()
-        genres = (document.select(".series-genres a").map { it.text() } + listOfNotNull(type))
-            .distinctBy { it.lowercase() }
+        genres = (document.select(".series-tags a").eachText() + type).distinctBy { it.lowercase() }
         originalLanguage = comicTypeLanguage(type)
-        description = document.selectFirst(".series-synopsis p")?.text()
-        altTitles = listOfNotNull(document.selectFirst(".series-native-title")?.text())
+        description = document.selectFirst(".series-description-content")?.toMarkdown()
+        altTitles = document.select(".series-alternative span").eachText()
+        stats = SManga.Stats(views = document.selectFirst(".series-stat dt:contains(Views) + dd")?.attr("title")?.replace(",", "")?.toLongOrNull())
     }
 
     override fun chapterListSelector() = "ul[data-chapter-list] li a:not(.series-download)"
