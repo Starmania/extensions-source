@@ -80,7 +80,7 @@ class MangaDetailDto(
 
 @Serializable
 class MetadataDto(
-    val alternateTitles: List<String>? = null,
+    val alternateTitles: List<String>?,
     val genre: List<NamedDto> = emptyList(),
     val author: List<NamedDto> = emptyList(),
     val artist: List<NamedDto> = emptyList(),
