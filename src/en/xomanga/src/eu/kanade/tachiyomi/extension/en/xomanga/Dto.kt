@@ -88,7 +88,22 @@ class Chapters(
 
 private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
+// A protected chapter's file carries no images: its short-lived links come from /xo-api/chapter.
+// A VIP, draft or Discord-only chapter carries none either.
 @Serializable
-class ImageResponse(
-    val images: List<String>,
+class ChapterResponse(
+    val images: List<String>?,
+    val protected: Boolean = false,
+)
+
+@Serializable
+class ProtectedChapterRequest(
+    private val series: String,
+    private val chapter: String,
+    private val turnstile: String,
+)
+
+@Serializable
+class ProtectedChapterResponse(
+    val pages: List<String>,
 )

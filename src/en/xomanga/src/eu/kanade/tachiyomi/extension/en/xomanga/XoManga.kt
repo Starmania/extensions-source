@@ -7,6 +7,7 @@ import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
+import keiyoushi.network.post
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
 import keiyoushi.source.model.Page
@@ -14,7 +15,9 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.getPreferencesLazy
+import keiyoushi.utils.getTurnstileToken
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.toJsonRequestBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -104,8 +107,18 @@ abstract class XoManga :
         val url = "$baseUrl/${chapter.url}".toHttpUrl()
         val slug = url.pathSegments.first()
         val chapterNum = url.fragment
-        val images = client.get("$baseUrl/manga/$slug/chapters/$chapterNum.json", Fetch.XHR)
-            .parseAs<ImageResponse>().images
+        val data = client.get("$baseUrl/manga/$slug/chapters/$chapterNum.json", Fetch.XHR).parseAs<ChapterResponse>()
+        val images = if (data.protected) {
+            val readerUrl = getChapterUrl(chapter)
+            val token = getTurnstileToken(readerUrl, TURNSTILE_SITE_KEY)
+            client.post(
+                "$baseUrl/xo-api/chapter",
+                Fetch.XHR.from(readerUrl),
+                ProtectedChapterRequest(slug, chapterNum!!, token).toJsonRequestBody(),
+            ).parseAs<ProtectedChapterResponse>().pages
+        } else {
+            data.images.orEmpty()
+        }
 
         return images.mapIndexed { i, url ->
             Page(i, imageUrl = url)
@@ -126,6 +139,7 @@ abstract class XoManga :
 
     companion object {
         private val EXCLUSIVE_REGEX = Regex("""myExclusiveWorksTitles\s*=\s*\[([^]]+)]""", RegexOption.DOT_MATCHES_ALL)
+        private const val TURNSTILE_SITE_KEY = "0x4AAAAAAGbJa0fHRi94LRxJ"
         private val QUOTED_REGEX = Regex("""["']([^"'\n]+)["']""")
         const val HIDE_LOCKED_CHAPTERS = "hide_vip_chapters"
         const val HIDE_LOCKED_CHAPTERS_TITLE = "Hide VIP chapters"
