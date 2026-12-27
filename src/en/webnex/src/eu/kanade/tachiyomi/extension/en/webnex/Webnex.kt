@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.en.webnex
 
 import android.content.SharedPreferences
+import android.util.Base64
 import android.webkit.WebResourceResponse
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
@@ -311,12 +312,27 @@ abstract class Webnex :
         val html = response.body.string()
         runWebView { runScripts(readerUrl, html) }
         val props = html.asJsoup(readerUrl.toString()).readerProps()!!
-        val reader = client.get(readerUrl.resolve(props.pagesUrl)!!, Fetch.XHR.from(readerUrl)).parseAs<ReaderDto>()
+        val pagesUrl = readerUrl.resolve(props.pagesUrl)!!
+        val reader = client.get(pagesUrl.newBuilder().addQueryParameter("f", "3").build(), Fetch.XHR.from(readerUrl)).parseAs<ReaderDto>()
+        val pages = decodePages(reader, pagesUrl.encodedPath.removeSuffix("/pages"))
 
         // Relative /api/image/ paths or absolute CDN urls
-        return reader.pages.mapIndexed { index, url ->
+        return pages.mapIndexed { index, url ->
             Page(index, imageUrl = readerUrl.resolve(url)!!.toString())
         }
+    }
+
+    // The site's reader XORs the page list with a mulberry32 stream seeded by the FNV-1a hash of "s|/read/<slug>"
+    private fun decodePages(reader: ReaderDto, readerPath: String): List<String> {
+        var state = "${reader.s}|$readerPath".fold(0x811c9dc5.toInt()) { hash, char -> (hash xor char.code) * 0x1000193 }
+        val bytes = Base64.decode(reader.d, Base64.DEFAULT)
+        for (i in bytes.indices) {
+            state += 0x6d2b79f5
+            var t = (state xor (state ushr 15)) * (1 or state)
+            t = (t + (t xor (t ushr 7)) * (61 or t)) xor t
+            bytes[i] = (bytes[i].toInt() xor (t xor (t ushr 14))).toByte()
+        }
+        return bytes.decodeToString().parseAs<List<String>>()
     }
 
     override fun getFilterList(data: JsonElement?) = FilterList(

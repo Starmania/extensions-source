@@ -4,7 +4,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 class ReaderDto(
-    val pages: List<String>,
+    val s: String,
+    val d: String,
 )
 
 @Serializable
