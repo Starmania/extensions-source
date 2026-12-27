@@ -100,9 +100,12 @@ abstract class DongManga : KeiSource() {
         ),
     )
 
-    // Every page carries the index of all series, used by the site for its instant search
-    private suspend fun fetchSeries(): List<Series> = client.get("$baseUrl/forum.php?mod=guide", Fetch.DOCUMENT).asJsoup()
-        .selectFirst("script#dz8idx")!!.data().parseAs()
+    // Every page links the index of all series, used by the site for its instant search
+    private suspend fun fetchSeries(): List<Series> {
+        val indexUrl = client.get("$baseUrl/forum.php?mod=guide", Fetch.DOCUMENT).asJsoup()
+            .selectFirst("script#dz8idx")!!.absUrl("data-url")
+        return client.get(indexUrl, Fetch.XHR).parseAs<SeriesIndexDto>().series
+    }
 
     private fun List<Series>.toMangasPage() = MangasPage(map { it.toSManga() }, false)
 

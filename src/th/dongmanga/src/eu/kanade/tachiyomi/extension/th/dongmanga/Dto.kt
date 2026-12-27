@@ -30,4 +30,7 @@ class Series(
 }
 
 @Serializable
+class SeriesIndexDto(@SerialName("s") val series: List<Series>)
+
+@Serializable
 class PagesDto(val img: List<String>)
