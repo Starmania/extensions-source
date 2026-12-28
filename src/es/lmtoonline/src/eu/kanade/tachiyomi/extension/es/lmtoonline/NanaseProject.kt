@@ -11,7 +11,10 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.UpdateStrategy
+import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
+import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.firstInstanceOrNull
 import keiyoushi.utils.parseAs
@@ -20,6 +23,7 @@ import keiyoushi.utils.toJsonElement
 import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.jsoup.nodes.Document
 import java.text.Normalizer
 
 @Source
@@ -36,10 +40,10 @@ abstract class NanaseProject : KeiSource() {
         if (page > 1) return getCatalog(page - 1) { addQueryParameter("sort", sort) }
 
         val document = client.get("$baseUrl/$path", Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select("main a[href^=/manga/]").map { card ->
+        val mangas = document.select("article").map { card ->
             SManga(
-                url = card.absUrl("href").toHttpUrl().pathSegments[1],
-                title = card.selectFirst("h3")!!.text(),
+                url = card.selectFirst("a[href^=/manga/]")!!.absUrl("href").toHttpUrl().pathSegments[1],
+                title = card.selectFirst("h2")!!.text(),
                 thumbnailUrl = card.selectFirst("img")?.absUrl("src"),
             )
         }
@@ -84,7 +88,9 @@ abstract class NanaseProject : KeiSource() {
     override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
         if (url.host != baseUrl.toHttpUrl().host || url.pathSegments[0] != "manga") return null
         val slug = url.pathSegments.getOrNull(1) ?: return null
-        return getMangaPage(slug)?.manga?.toSManga()?.apply { initialized = true }
+        val document = getMangaDocument(slug)
+        val page = document.extractNextJs<MangaPageDto>() ?: return null
+        return document.toSManga(slug, page.description).apply { initialized = true }
     }
 
     override fun getMangaUrl(manga: SManga) = "$baseUrl/manga/${manga.url}"
@@ -95,11 +101,46 @@ abstract class NanaseProject : KeiSource() {
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate {
-        val page = getMangaPage(manga.url) ?: throw Exception("Serie no encontrada, búscala de nuevo en la fuente")
-        return SMangaUpdate(page.manga.toSManga(), page.chapters.flatMap { it.toSChapters(manga.url) })
+        val document = getMangaDocument(manga.url)
+        val page = document.extractNextJs<MangaPageDto>()
+            ?: throw Exception("Serie no encontrada, búscala de nuevo en la fuente")
+        return SMangaUpdate(
+            document.toSManga(manga.url, page.description),
+            page.chapters.flatMap { it.toSChapters(manga.url) },
+        )
     }
 
-    private suspend fun getMangaPage(slug: String) = client.get("$baseUrl/manga/$slug", rscHeaders, Fetch.XHR).extractNextJs<MangaPageDto>()
+    private suspend fun getMangaDocument(slug: String) = client.get("$baseUrl/manga/$slug", Fetch.DOCUMENT).asJsoup()
+
+    private fun Document.toSManga(slug: String, synopsis: String): SManga {
+        // Streamed after the loading placeholder, so outside main
+        val header = selectFirst("header:has(h1)")!!
+        val facts = header.select("dl > div").associate { it.selectFirst("dt")!!.text() to it.selectFirst("dd")!!.text() }
+        val type = facts["Tipo"]
+        val isAdult = header.selectFirst("b:containsOwn(+18)") != null
+
+        return SManga(
+            url = slug,
+            title = header.selectFirst("h1")!!.text(),
+            altTitles = header.selectFirst("h1 + p")?.text()?.split(" / ").orEmpty(),
+            thumbnailUrl = header.selectFirst("img[alt^=Portada de]")?.absUrl("src"),
+            author = facts["Autor"],
+            status = when (facts["Estado"]) {
+                "En emisión" -> SManga.Status.ONGOING
+                "Finalizado" -> SManga.Status.COMPLETED
+                "Pausado" -> SManga.Status.ON_HIATUS
+                else -> SManga.Status.UNKNOWN
+            },
+            originalLanguage = comicTypeLanguage(type),
+            contentRating = if (isAdult) SManga.ContentRating.Adults else null,
+            rating = SManga.Rating.of(facts["Calificación"]?.substringBefore("/")?.toDouble(), max = 10),
+            description = MarkdownDescription.Builder().description(synopsis.takeIf { it != "Sin descripción." }).build(),
+            genres = listOfNotNull(type, facts["Demografía"], "+18".takeIf { isAdult }) +
+                header.select("a[href^=/genero/]").map { it.text() },
+            updateStrategy = if (type == "One-shot") UpdateStrategy.ONLY_FETCH_ONCE else UpdateStrategy.ALWAYS_UPDATE,
+            stats = SManga.Stats(views = facts["Vistas"]?.replace(",", "")?.toLong()),
+        )
+    }
 
     override fun getChapterUrl(chapter: SChapter) = "$baseUrl/manga/${chapter.url}" +
         chapter.memo["scan"]?.let { "?scan=${it.string}" }.orEmpty()
