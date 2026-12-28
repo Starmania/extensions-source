@@ -1,7 +1,10 @@
 package eu.kanade.tachiyomi.multisrc.holytema
 
+import keiyoushi.utils.aesDecrypt
+import keiyoushi.utils.parseAs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.io.encoding.Base64
 
 @Serializable
 class AjaxDto<T>(val data: T)
@@ -29,9 +32,16 @@ class AjaxVarsDto(val nonce: String)
 
 @Serializable
 class ImagesDto(
-    private val urls: List<String>,
-    private val k: String,
+    @SerialName("l") private val links: List<String>,
+    @SerialName("o") private val order: String,
+    @SerialName("k") private val chapterKey: String,
 ) {
-    /** Page links, with [k] in the fragment for the page interceptor. */
-    val pageUrls get() = urls.map { "$it#$k" }
+    /**
+     * Page links, with [chapterKey] in the fragment for the page interceptor. The site shuffles them and mixes in decoys,
+     * which [order] leaves out.
+     */
+    val pageUrls: List<String>
+        get() = Base64.decode(order).aesDecrypt(readerCipher("sira", chapterKey)).decodeToString()
+            .parseAs<List<Int>>()
+            .map { "${links[it]}#$chapterKey" }
 }

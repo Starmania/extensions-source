@@ -14,12 +14,10 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.MarkdownDescription
-import keiyoushi.utils.aesCtr
 import keiyoushi.utils.aesDecrypt
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.comicTypeLanguage
 import keiyoushi.utils.firstInstanceOrNull
-import keiyoushi.utils.hmacSha256
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.textOrNull
 import keiyoushi.utils.toJsonElement
@@ -42,7 +40,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlin.io.encoding.Base64
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlin.time.TimeMark
@@ -230,12 +227,12 @@ abstract class HolyTema : KeiSource() {
         val chapterUrl = getChapterUrl(SChapter(page.url, name = ""))
         return super.getImageRequest(page).newBuilder()
             .fetch(Fetch.XHR.from(chapterUrl))
-            .tag(ReaderPage::class.java, ReaderPage(chapterUrl))
+            .tag(ReaderPage::class.java, ReaderPage(chapterUrl, page.index))
             .build()
     }
 
-    /** Tells the interceptor which chapter a page belongs to. */
-    private class ReaderPage(val chapterUrl: String)
+    /** Tells the interceptor which page of which chapter a link is for. */
+    private class ReaderPage(val chapterUrl: String, val index: Int)
 
     private fun chapterRequest(chapterUrl: String) = Request.Builder().url(chapterUrl).headers(headers).fetch(Fetch.DOCUMENT).build()
 
@@ -251,7 +248,7 @@ abstract class HolyTema : KeiSource() {
             .add("chapter_id", reader.chapterId.toString())
             .add("load_time", reader.loadTime.toString())
             .add("page_token", reader.pageToken)
-            .add("enc", "1")
+            .add("enc", "2")
             .build()
         return Request.Builder().url(ajaxUrl).headers(headers).post(form).fetch(Fetch.XHR.from(chapterUrl)).build()
     }
@@ -259,17 +256,15 @@ abstract class HolyTema : KeiSource() {
     // The app keeps the page list of a chapter for longer than its links work
     protected fun pageInterceptor(chain: Interceptor.Chain): Response {
         var request = chain.request()
-        val file = request.url.queryParameter("p") ?: return chain.proceed(request)
+        val page = request.tag(ReaderPage::class.java) ?: return chain.proceed(request)
         var response = chain.proceed(request)
         if (response.code == 410) {
             response.close()
-            val pageUrl = chain.renewedPageUrls(request.tag(ReaderPage::class.java)!!.chapterUrl).first { it.queryParameter("p") == file }
-            request = request.newBuilder().url(pageUrl).build()
+            request = request.newBuilder().url(chain.renewedPageUrls(page.chapterUrl)[page.index]).build()
             response = chain.proceed(request)
         }
-        if (!response.isSuccessful || request.url.queryParameter("e") != "1") return response
-        val chapterKey = Base64.Mime.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL).decode(request.url.fragment!!)
-        return response.aesDecrypt(aesCtr(file.hmacSha256(chapterKey), ByteArray(16)))
+        if (!response.isSuccessful) return response
+        return response.aesDecrypt(readerCipher(request.url.queryParameter("p")!!, request.url.fragment!!)).unpackPage()
     }
 
     // Last renewed chapter, so its other pages need no further request
