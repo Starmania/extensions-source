@@ -83,7 +83,7 @@ abstract class LHentaiUnoriginal : KeiSource() {
     }
 
     private fun parseListing(document: Document): MangasPage {
-        val mangas = document.select("a.grid-card").map { card ->
+        val mangas = document.select("a.tile-link").map { card ->
             SManga.create().apply {
                 setUrlWithoutDomain(card.absUrl("href"))
                 title = card.selectFirst("strong")!!.text()
@@ -112,7 +112,7 @@ abstract class LHentaiUnoriginal : KeiSource() {
                 put("pages", gallery.pages)
             }
         }
-        val details = gallery.toSManga(baseUrl, document.selectFirst(".detail-alternate")?.text()).apply { url = manga.url }
+        val details = gallery.toSManga(baseUrl).apply { url = manga.url }
         return SMangaUpdate(details, listOf(chapter))
     }
 
