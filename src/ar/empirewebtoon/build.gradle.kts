@@ -6,14 +6,14 @@ plugins {
 
 keiyoushi {
     name = "Empire Webtoon"
-    versionCode = 6
+    versionCode = 7
     contentWarning = ContentWarning.NSFW
     theme = "madara"
 
     source {
         lang = "ar"
         baseUrl {
-            custom("https://webtoonempire-bl.com")
+            custom("https://webtoonempires-bl.com")
         }
     }
 }
