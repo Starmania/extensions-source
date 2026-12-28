@@ -58,15 +58,14 @@ abstract class MugiwaraNoStreaming : KeiSource() {
     }
 
     private suspend fun getMangaList(page: Int, options: JsonObjectBuilder.() -> Unit): MangasPage {
-        val catalogue = getCatalogue {
-            put("page", page)
-            put("itemsPerPage", 50)
+        val works = getCatalogue<Catalogue> {
+            put("depuis", (page - 1) * PAGE_SIZE)
             options()
-        }
-        return MangasPage(catalogue.animes.toSMangas(), catalogue.pagination.hasNext)
+        }.animes
+        return MangasPage(works.toSMangas(), hasNextPage = works.size == PAGE_SIZE)
     }
 
-    private suspend fun getCatalogue(options: JsonObjectBuilder.() -> Unit = {}): Catalogue {
+    private suspend inline fun <reified T> getCatalogue(options: JsonObjectBuilder.() -> Unit): T {
         val body = buildJsonObject {
             put("filteredAvailability", listOf("Scans").toJsonElement())
             options()
@@ -162,7 +161,7 @@ abstract class MugiwaraNoStreaming : KeiSource() {
 
     override val supportsFilterFetching = true
 
-    override suspend fun fetchFilterData() = getCatalogue().filters.toJsonElement()
+    override suspend fun fetchFilterData() = getCatalogue<CatalogueStructure> { put("structure", true) }.filters.toJsonElement()
 
     override fun getFilterList(data: JsonElement?): FilterList {
         val options = data?.parseAs<FilterOptions>() ?: return FilterList(SortFilter())
@@ -176,5 +175,8 @@ abstract class MugiwaraNoStreaming : KeiSource() {
         )
     }
 }
+
+// Set by the site, which only takes an offset
+private const val PAGE_SIZE = 48
 
 private val WORK_PATH_REGEX = Regex("""^/catalogue/([^/]+)(?:/scans/([^/]+))?""")

@@ -10,17 +10,12 @@ import kotlinx.serialization.json.JsonPrimitive
 @Serializable
 class Catalogue(
     val animes: List<Work>,
-    val pagination: Pagination,
-    val filters: FilterOptions,
 )
 
 @Serializable
-class Pagination(
-    private val currentPage: Int,
-    private val totalPages: Int,
-) {
-    val hasNext get() = currentPage < totalPages
-}
+class CatalogueStructure(
+    val filters: FilterOptions,
+)
 
 @Serializable
 class FilterOptions(

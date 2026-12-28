@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "Mugiwara-no Streaming"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.MIXED
 
     source {
