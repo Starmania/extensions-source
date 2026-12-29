@@ -222,7 +222,7 @@ abstract class Doujins : KeiSource() {
     }
 
     companion object {
-        private const val PAGE_DAYS = 3L
+        private const val PAGE_DAYS = 7L
         private val ORDINAL_SUFFIXES = listOf("th", "st", "nd", "rd")
         private val MANGA_DETAILS_DATE_FORMAT = ORDINAL_SUFFIXES.map {
             DateTimeFormatter.ofPattern("MMMM d'$it', yyyy", Locale.US)
