@@ -26,6 +26,7 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.source.model.getUrlWithoutDomain
 import keiyoushi.utils.MarkdownDescription
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.comicTypeLanguage
@@ -124,7 +125,15 @@ abstract class Manhuarm :
     private suspend fun archive(page: Int, sort: String): MangasPage {
         val path = if (page == 1) "/manga/" else "/manga/page/$page/"
         val document = client.get("$baseUrl$path?sort=$sort", Fetch.DOCUMENT).asJsoup()
-        return MangasPage(document.parseMangaList(), document.selectFirst("a.next") != null)
+        val mangas = document.select("li.mrm-ac").map { element ->
+            val link = element.selectFirst(".mrm-ac__title a")!!
+            SManga(
+                url = getUrlWithoutDomain(link.absUrl("href")),
+                title = link.text(),
+                thumbnailUrl = element.selectFirst("img.mrm-ac__img")?.imageUrl(),
+            )
+        }
+        return MangasPage(mangas, document.selectFirst("a.next") != null)
     }
 
     override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {

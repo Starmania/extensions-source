@@ -13,7 +13,7 @@ keiyoushi {
     listOf("ar", "en", "es", "fr", "id", "it", "pt-BR").forEach {
         source {
             lang = it
-            baseUrl = "https://manhuarmtl.com"
+            baseUrl = "https://manhuarm.com"
         }
     }
 }
