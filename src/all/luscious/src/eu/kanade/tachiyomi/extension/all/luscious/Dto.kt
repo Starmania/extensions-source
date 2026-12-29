@@ -9,28 +9,7 @@ class Info(
     val hasNextPage: Boolean,
 )
 
-@Serializable
-class SingleIdVariable(
-    val id: String,
-)
-
-@Serializable
-class AlbumGetVariables(
-    val id: String,
-    val pictures: Input,
-)
-
 // ALBUM LIST
-@Serializable
-class AlbumListData(
-    val album: AlbumListDataAlbum,
-)
-
-@Serializable
-class AlbumListDataAlbum(
-    val list: AlbumList,
-)
-
 @Serializable
 class AlbumList(
     val info: Info,
@@ -38,17 +17,6 @@ class AlbumList(
 )
 
 // ALBUM RELATED
-@Serializable
-class AlbumRelatedData(
-    val album: AlbumRelatedDataAlbum,
-)
-
-@Serializable
-class AlbumRelatedDataAlbum(
-    @SerialName("list_related")
-    val listRelated: AlbumRelated,
-)
-
 @Serializable
 class AlbumRelated(
     @SerialName("more_like_this")
@@ -106,11 +74,6 @@ class Cover(
 
 // QUERY
 @Serializable
-class Variables(
-    val input: Input,
-)
-
-@Serializable
 class Input(
     val display: String?,
     val page: Int,
@@ -125,13 +88,7 @@ class Filter(
     val value: String,
 )
 
-// AlbumListOwnPictures
-
-@Serializable
-class PictureListsData(
-    val picture: Map<String, PictureList>,
-)
-
+// PICTURE LIST
 @Serializable
 class PictureList(
     val info: PictureListInfo,
@@ -147,9 +104,9 @@ class PictureListInfo(
 @Serializable
 class Picture(
     val title: String?,
-    val url: String?,
+    val url: String,
     val created: Double?,
-    val thumbnails: List<Cover> = emptyList(),
+    val thumbnails: List<Cover>,
     @SerialName("url_to_original")
     val urlToOriginal: String?,
     @SerialName("url_to_video")
@@ -159,27 +116,4 @@ class Picture(
 @Serializable
 class ApiError(
     val error: String,
-)
-
-// AlbumGet
-
-@Serializable
-class AlbumGetData(
-    val album: AlbumGetDataGet,
-    val picture: AlbumPictures,
-)
-
-@Serializable
-class AlbumPictures(
-    val list: AlbumPictureCount,
-)
-
-@Serializable
-class AlbumPictureCount(
-    val info: PictureListInfo,
-)
-
-@Serializable
-class AlbumGetDataGet(
-    val get: FullAlbum,
 )
