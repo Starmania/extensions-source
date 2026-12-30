@@ -51,6 +51,7 @@ class ReaderData(
     @SerialName("rk") private val token: String,
     @SerialName("rp") private val mode: String,
     @SerialName("rv") private val difficulty: Int,
+    val images: List<String>,
 ) {
     fun solve(): PagesRequest {
         val nonce = Random.nextBytes(8).toHexString()

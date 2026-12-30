@@ -6,6 +6,7 @@ import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
 import keiyoushi.network.get
 import keiyoushi.network.post
+import keiyoushi.network.rateLimit
 import keiyoushi.network.setMobileUserAgent
 import keiyoushi.source.KeiSource
 import keiyoushi.source.model.MangasPage
@@ -33,9 +34,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import org.jsoup.nodes.Document
+import java.io.IOException
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
+import kotlin.time.Duration.Companion.minutes
 
 @Source
 abstract class BatCave : KeiSource() {
@@ -45,6 +48,8 @@ abstract class BatCave : KeiSource() {
     // Use client to sync cookies with WebView and intercept the DLE Guard redirect.
     override fun OkHttpClient.Builder.configureClient() = apply {
         addInterceptor(DleGuardResolver.interceptor(baseUrl))
+        // The site allows a device 60 page lists per 10 minutes, and around 200 over a longer period
+        rateLimit(5, 1.minutes) { it.queryParameter("action") == PAGES_ACTION }
     }
 
     override suspend fun getPopularMangaList(page: Int): MangasPage {
@@ -246,12 +251,18 @@ abstract class BatCave : KeiSource() {
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         val document = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        val body = document.parseData<ReaderData>().solve().toJsonRequestBody()
+        val reader = document.parseData<ReaderData>()
         val data = client.post(
-            "$baseUrl/engine/ajax/controller.php?mod=api&action=reader/getChapterData",
+            "$baseUrl/engine/ajax/controller.php?mod=api&action=$PAGES_ACTION",
             Fetch.XHR.from(document.location()),
-            body,
+            reader.solve().toJsonRequestBody(),
         ).parseAs<PagesResponse>().data
+
+        // Past either limit the API still reports success, but returns the grey placeholders
+        // the reader page embeds. Only the first page is real in both.
+        if (data.pages > 1 && data.images[1] == reader.images[1]) {
+            throw IOException("Chapter limit reached, try again later")
+        }
 
         return data.images.take(data.pages).mapIndexed { idx, img ->
             val imageUrl = if (img.startsWith("http")) img.trim() else baseUrl + img.trim()
@@ -294,6 +305,7 @@ abstract class BatCave : KeiSource() {
     }
 
     companion object {
+        private const val PAGES_ACTION = "reader/getChapterData"
         private val MANGA_PATH = Regex("""/\d+-.+\.html""")
     }
 }
