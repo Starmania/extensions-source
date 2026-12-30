@@ -115,17 +115,21 @@ abstract class XipiManhua :
     }
 
     private suspend fun chapterList(mid: String): List<SChapter> = coroutineScope {
-        val cacheBuster = Clock.System.now().toEpochMilliseconds().toString()
-        val first = chapterPage(mid, 1, cacheBuster)
-        val rest = (2..first.totalPages).map { page -> async { chapterPage(mid, page, cacheBuster) } }.awaitAll()
+        val now = Clock.System.now()
+        val cacheBuster = now.toEpochMilliseconds().toString()
+        // The API keeps its own copy of each list for hours, ignoring unknown parameters like "_" but not the page size.
+        // A size per 2-hour slot comes back after 24 hours, when its old copy has expired.
+        val perPage = MAX_CHAPTERS_PER_PAGE - (now.epochSeconds / PAGE_SIZE_SLOT_SECONDS % PAGE_SIZE_COUNT).toInt()
+        val first = chapterPage(mid, 1, perPage, cacheBuster)
+        val rest = (2..first.totalPages).map { page -> async { chapterPage(mid, page, perPage, cacheBuster) } }.awaitAll()
         (listOf(first) + rest).flatMap { it.items }.map { it.toSChapter() }
     }
 
-    private suspend fun chapterPage(mid: String, page: Int, cacheBuster: String): ChapterListDto {
+    private suspend fun chapterPage(mid: String, page: Int, perPage: Int, cacheBuster: String): ChapterListDto {
         val url = "$API_URL/v1/manga/chapters".toHttpUrl().newBuilder()
             .addQueryParameter("mid", mid)
             .addQueryParameter("page", page.toString())
-            .addQueryParameter("per_page", "50")
+            .addQueryParameter("per_page", perPage.toString())
             .addQueryParameter("order", "desc")
             .addQueryParameter("_", cacheBuster)
             .build()
@@ -183,6 +187,9 @@ abstract class XipiManhua :
         private const val API_HOST = "hipapi1.s3file.top"
         private const val API_URL = "https://$API_HOST"
         private const val READER_HOST = "reader.hipmh.top"
+        private const val MAX_CHAPTERS_PER_PAGE = 49
+        private const val PAGE_SIZE_COUNT = 13
+        private const val PAGE_SIZE_SLOT_SECONDS = 2 * 60 * 60
         private const val LINE_PREF = "line"
         private const val LINE_1 = "line1"
         private const val LINE_2 = "line2"
