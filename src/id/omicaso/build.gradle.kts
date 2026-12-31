@@ -6,11 +6,11 @@ plugins {
 
 keiyoushi {
     name = "Omicaso"
-    versionCode = 6
+    versionCode = 7
     contentWarning = ContentWarning.MIXED
 
     source {
         lang = "id"
-        baseUrl = "https://omicaso.org"
+        baseUrl = "https://omicaso.fun"
     }
 }

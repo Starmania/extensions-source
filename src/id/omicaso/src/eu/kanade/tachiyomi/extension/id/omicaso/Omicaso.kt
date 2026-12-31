@@ -78,7 +78,7 @@ abstract class Omicaso : KeiSource() {
         thumbnailUrl = document.selectFirst(".detail-poster img")?.attr("abs:src")
         author = document.statValue("Author")
         artist = document.statValue("Artist")
-        genres = (document.select(".detail-rating-line a").map { it.text() } + listOfNotNull(document.statValue("Type")))
+        genres = (document.select(".detail-genre-list a").map { it.text() } + listOfNotNull(document.statValue("Type"))).distinct()
         status = when (document.statValue("Status")?.lowercase()) {
             "ongoing" -> SManga.Status.ONGOING
             "completed" -> SManga.Status.COMPLETED
@@ -108,9 +108,9 @@ abstract class Omicaso : KeiSource() {
 
     override val supportsFilterFetching = true
 
-    override suspend fun fetchFilterData() = client.get(baseUrl, Fetch.DOCUMENT).asJsoup()
+    override suspend fun fetchFilterData() = client.get("$baseUrl/library.php", Fetch.DOCUMENT).asJsoup()
         .select("select[data-genre-select] option[value~=.+]")
-        .map { GenreDto(it.text().replace(genreCountRegex, ""), it.attr("value")) }
+        .map { GenreDto(it.text(), it.attr("value")) }
         .toJsonElement()
 
     override fun getFilterList(data: JsonElement?): FilterList {
@@ -126,7 +126,6 @@ abstract class Omicaso : KeiSource() {
 
     companion object {
         private const val PAGE_SIZE = 20
-        private val genreCountRegex = Regex("""\s*\(\d+\)$""")
         private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val zone = ZoneId.of("Asia/Jakarta")
     }
