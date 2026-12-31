@@ -12,68 +12,33 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
-import keiyoushi.utils.longOrNull
-import keiyoushi.utils.tryParse
+import keiyoushi.utils.extractNextJs
+import keiyoushi.utils.tryParseDateTime
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import okhttp3.Headers
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Response
-import org.jsoup.nodes.Element
-import java.io.IOException
-import java.text.SimpleDateFormat
+import org.jsoup.nodes.Document
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.io.encoding.Base64
 
 @Source
 abstract class JComic : KeiSource() {
 
-    override fun Headers.Builder.configureHeaders() = apply {
-        set("Cookie", "jcomic_access=verified_user")
-    }
-
-    override fun OkHttpClient.Builder.configureClient() = apply {
-        addInterceptor { chain ->
-            val origin = chain.request()
-            chain.proceed(origin).also {
-                if (it.code == 403 && (origin.url.host.startsWith("images.") || origin.url.toString().contains("jcomic-content"))) {
-                    it.close()
-                    throw IOException("图片已失效，清除章节缓存后重试\n（链接有效期只有1分钟，建议以后下载完章节再看）")
-                }
-            }
-        }
-    }
-
-    // Customize
-    companion object {
-        val SIZE_REGEX = Regex("\\((\\d+)\\)")
-        val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINESE)
-    }
+    private val dateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
 
     private fun mangaPageParse(response: Response): MangasPage {
         val doc = response.asJsoup()
-        val mangas = doc.select(".container .col-lg-4").map {
-            val a = it.selectFirst("> a:nth-child(1)")!!
-            val tags = it.select(".list-content > a").drop(1)
-            val time = DATE_FORMAT.tryParse(it.selectFirst(".comic-date")!!.text().substringAfter("最後更新: "))
-            val name = it.selectFirst(".comic-title")!!.text()
-            SManga.create().apply {
-                url = a.attr("href")
-                thumbnailUrl = a.selectFirst("img")!!.absUrl("src")
-                title = SIZE_REGEX.replace(name) { m ->
-                    description = "共 ${m.groups[1]?.value} 页\n"
-                    ""
-                }
-                author = tags.firstOrNull()?.text()
-                genres = tags.drop(1).map(Element::text)
-                memo = buildJsonObject { put("time", time) }
-                initialized = true
-            }
+        val mangas = doc.select("article.comic-card").map {
+            val cover = it.selectFirst("img")!!
+            SManga(
+                url = it.selectFirst("a")!!.attr("href"),
+                title = cover.attr("alt"),
+                thumbnailUrl = cover.absUrl("src"),
+            )
         }
-        val hasNext = doc.select(".pagination > li.active").not(":last-child").isNotEmpty()
-        return MangasPage(mangas, hasNext)
+        return MangasPage(mangas, doc.selectFirst(".pagination a[rel=next]") != null)
     }
 
     // Popular
@@ -112,61 +77,63 @@ abstract class JComic : KeiSource() {
         return mangaPageParse(client.get(finalUrl, Fetch.DOCUMENT))
     }
 
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        if (url.host != baseUrl.toHttpUrl().host) return null
+        val segments = url.encodedPathSegments.filter { it != "jp" }
+        if (segments.size < 2 || segments[0] !in listOf("page", "eps")) return null
+        val doc = client.get("$baseUrl/eps/${segments[1]}", Fetch.DOCUMENT).asJsoup()
+        // Listings link single-chapter manga to /page and the others to /eps
+        val type = if (doc.select(CHAPTER_SELECTOR).size == 1) "page" else "eps"
+        return mangaDetailsParse(doc, "/$type/${segments[1]}").apply { initialized = true }
+    }
+
     // Manga & Chapter
     override suspend fun getMangaUpdate(
         manga: SManga,
         chapters: List<SChapter>,
         fetchDetails: Boolean,
         fetchChapters: Boolean,
-    ): SMangaUpdate = SMangaUpdate(
-        manga = {
-            if (fetchDetails) {
-                val doc = client.get(baseUrl + manga.url.replace("/page", "/eps"), Fetch.DOCUMENT).asJsoup()
-                SManga.create().apply {
-                    thumbnailUrl = doc.selectFirst(".col-md-6:nth-child(1) img")?.absUrl("src")
-                }
-            } else {
-                manga
-            }
-        },
-        chapters = {
-            if (fetchChapters) {
-                val time = manga.memo["time"]?.longOrNull ?: 0L
-                if (manga.url.contains("/page")) {
-                    listOf(
-                        SChapter.create().apply {
-                            url = manga.url
-                            name = "单章节"
-                            dateUpload = time
-                        },
-                    )
-                } else {
-                    val doc = client.get(baseUrl + manga.url, Fetch.DOCUMENT).asJsoup()
-                    doc.select(".col-md-6:nth-child(2) a").map {
-                        SChapter.create().apply {
-                            url = it.attr("href")
-                            name = it.text()
-                            dateUpload = time
-                        }
-                    }.reversed()
-                }
-            } else {
-                chapters
-            }
-        },
-    )
+    ): SMangaUpdate {
+        val doc = client.get(baseUrl + manga.url.replaceFirst("/page/", "/eps/"), Fetch.DOCUMENT).asJsoup()
+        return SMangaUpdate(mangaDetailsParse(doc, manga.url), chapterListParse(doc, manga.url))
+    }
+
+    private fun mangaDetailsParse(doc: Document, mangaUrl: String): SManga {
+        val info = doc.selectFirst(".eps-info")!!
+        val pageCount = info.selectFirst(".comic-date:contains(頁數)")!!.text()
+        return SManga(
+            url = mangaUrl,
+            title = info.selectFirst(".comic-title")!!.text(),
+            thumbnailUrl = info.selectFirst("img")!!.absUrl("src"),
+            author = info.selectFirst("a[href^=/author/]")?.text(),
+            genres = info.select("a[href^=/cat/]").map { it.text() },
+            description = pageCount,
+            status = if (pageCount.contains("已完結")) SManga.Status.COMPLETED else SManga.Status.UNKNOWN,
+        )
+    }
+
+    private fun chapterListParse(doc: Document, mangaUrl: String): List<SChapter> {
+        val updated = dateFormat.tryParseDateTime(doc.selectFirst(".eps-info .comic-date:contains(最後更新)")!!.text().substringAfter(": "), ZoneId.of("Asia/Shanghai"))
+        val links = doc.select(CHAPTER_SELECTOR)
+        // The only chapter of a /page manga is stored under the manga's own URL
+        val isSingle = links.size == 1 && mangaUrl.startsWith("/page/")
+        return links.reversed().mapIndexed { i, link ->
+            SChapter(
+                url = if (isSingle) mangaUrl else link.attr("href"),
+                name = link.text(),
+                dateUpload = if (i == 0) updated else 0L,
+            )
+        }
+    }
 
     // Page
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val response = client.get(baseUrl + chapter.url, Fetch.DOCUMENT)
-        return response.asJsoup().select(".comic-thumb").mapIndexed { i, img ->
-            val locked = img.attr("data-locked")
-            val url = if (locked.isNotEmpty()) {
-                Base64.Mime.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL).decode(locked.removePrefix("JCOMIC_TRAP_").reversed()).decodeToString()
-            } else {
-                img.attr("data-src").ifEmpty { img.attr("src") }
-            }
-            Page(i, imageUrl = url)
-        }
+        // The HTML only carries the first images, the Next.js data has them all
+        val reader = client.get(baseUrl + chapter.url, Fetch.DOCUMENT).asJsoup().extractNextJs<ReaderDto>()!!
+        return reader.pages.mapIndexed { i, page -> Page(i, imageUrl = page.image.url) }
+    }
+
+    companion object {
+        private const val CHAPTER_SELECTOR = ".eps-list a[href^=/page/]"
     }
 }
