@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.extension.ja.mangarawink
 
+import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
 import keiyoushi.annotation.Source
 import keiyoushi.network.Fetch
@@ -23,35 +24,50 @@ import java.time.temporal.ChronoUnit
 @Source
 abstract class Mangarawink : KeiSource() {
 
-    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(page) {
-        addQueryParameter("sort", "10")
+    override suspend fun getPopularMangaList(page: Int): MangasPage = getMangaList(page, "hot")
+
+    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(page, "")
+
+    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage {
+        if (query.isNotBlank()) return getSuggestions(query)
+        return getMangaList(page, "search/manga") {
+            filters.filterIsInstance<SelectFilter>()
+                .filter { it.value.isNotEmpty() }
+                .forEach { addQueryParameter(it.param, it.value) }
+        }
     }
 
-    override suspend fun getLatestMangaList(page: Int): MangasPage = getMangaList(page) {
-        addQueryParameter("sort", "-1")
-    }
-
-    override suspend fun getSearchMangaList(page: Int, query: String, filters: FilterList): MangasPage = getMangaList(page) {
-        if (query.isNotBlank()) addQueryParameter("keyword", query)
-        filters.filterIsInstance<SelectFilter>()
-            .filter { it.value.isNotEmpty() }
-            .forEach { addQueryParameter(it.param, it.value) }
-    }
-
-    private suspend fun getMangaList(page: Int, params: HttpUrl.Builder.() -> Unit): MangasPage {
+    // The search page answers HTTP 500, the header's search box still works: 10 results at most, not paged
+    private suspend fun getSuggestions(query: String): MangasPage {
         val url = baseUrl.toHttpUrl().newBuilder()
-            .addPathSegments("search/manga")
+            .addPathSegments("Comic/Services/SuggestSearch.ashx")
+            .addQueryParameter("q", query)
+            .build()
+        val mangas = client.get(url, Fetch.XHR).asJsoup().select("li > a").map { element ->
+            SManga(
+                url = element.absUrl("href").toHttpUrl().encodedPath,
+                title = element.selectFirst(".name")!!.text(),
+                thumbnailUrl = element.selectFirst("img")?.attrOrNull("abs:src"),
+            )
+        }
+        return MangasPage(mangas, false)
+    }
+
+    private suspend fun getMangaList(page: Int, path: String, params: HttpUrl.Builder.() -> Unit = {}): MangasPage {
+        val url = baseUrl.toHttpUrl().newBuilder()
+            .addPathSegments(path)
             .apply(params)
             .addQueryParameter("page", page.toString())
             .build()
         val document = client.get(url, Fetch.DOCUMENT).asJsoup()
-        val mangas = document.select("ul.list_grid > li").map { element ->
-            SManga.create().apply {
-                val link = element.selectFirst(".book_name a")!!
-                setUrlWithoutDomain(link.absUrl("href"))
-                title = link.text()
-                thumbnailUrl = element.selectFirst(".book_avatar img")?.attrOrNull("abs:data-original")
-            }
+        // Home and /hot also open with a strip of top comics, outside .list_grid_out
+        val mangas = document.select(".list_grid_out ul.list_grid > li").map { element ->
+            val link = element.selectFirst(".book_name a")!!
+            SManga(
+                url = link.absUrl("href").toHttpUrl().encodedPath,
+                title = link.text(),
+                thumbnailUrl = element.selectFirst(".book_avatar img")?.attrOrNull("abs:data-original"),
+            )
         }
         val hasNextPage = document.selectFirst(".page_redirect a:has(p.active) + a") != null
         return MangasPage(mangas, hasNextPage)
@@ -115,6 +131,7 @@ abstract class Mangarawink : KeiSource() {
         .mapIndexed { index, img -> Page(index, imageUrl = img.absUrl("data-original")) }
 
     override fun getFilterList(data: JsonElement?) = FilterList(
+        Filter.Header("キーワード検索ではフィルターは無視されます"),
         GenreFilter(),
         StatusFilter(),
         SortFilter(),
