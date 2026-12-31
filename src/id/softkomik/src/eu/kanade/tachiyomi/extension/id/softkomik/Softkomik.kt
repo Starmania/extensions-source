@@ -14,12 +14,14 @@ import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.WebViewTimeoutException
+import keiyoushi.utils.aesDecrypt
+import keiyoushi.utils.aesGcm
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.comicTypeLanguage
-import keiyoushi.utils.cryptoJsDecrypt
 import keiyoushi.utils.extractNextJs
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.runWebViewBlocking
+import keiyoushi.utils.sha256
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
@@ -35,6 +37,7 @@ import org.jsoup.nodes.Document
 import java.net.URLDecoder
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.BadPaddingException
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -127,7 +130,7 @@ abstract class Softkomik : KeiSource() {
         return getMangaDetails(slug).apply { initialized = true }
     }
 
-    // softkomik.app CryptoJS-encrypts the detail and chapter page data in `pageProps._stk`, v2.softkomik.online sends it as is.
+    // softkomik.app AES-GCM-encrypts the detail and chapter page data in `pageProps._stk`, v2.softkomik.online sends it as is.
     private suspend inline fun <reified T> getPageProps(url: String): T {
         val document = client.get(url, Fetch.XHR).asJsoup()
         val stk = document.extractNextJs<EncryptedPropsDto>()?.stk
@@ -137,24 +140,24 @@ abstract class Softkomik : KeiSource() {
 
     // The site changes the passphrase with each build and inlines it in the page's chunks, so read it from there.
     private suspend fun decryptPageProps(stk: String, document: Document): String {
-        pagePropsKey?.let { key -> stk.tryCryptoJsDecrypt(key)?.let { return it } }
+        pagePropsKey?.let { key -> stk.tryDecrypt(key)?.let { return it } }
 
         return pagePropsKeyLock.withLock {
             // Another request may have read the new key while this one waited.
-            pagePropsKey?.let { key -> stk.tryCryptoJsDecrypt(key)?.let { return it } }
+            pagePropsKey?.let { key -> stk.tryDecrypt(key)?.let { return it } }
 
             // Chunk names carry a content hash, so a chunk without the key never needs reading again.
             val chunkUrls = document.select("script[src*=/_next/static/chunks/]")
                 .map { it.absUrl("src") }
                 .filter { it.isNotEmpty() && it !in chunksWithoutKey }
-                // The route's own chunk holds the key; `_app` is large and only decrypts a cookie with a variable.
+                // The route's own chunk holds the key; `_app` is large and does not.
                 .sortedByDescending { "/chunks/pages/" in it && "/pages/_app-" !in it }
 
             for (chunkUrl in chunkUrls) {
                 val script = client.get(chunkUrl, Fetch.SCRIPT.from(document.location())).body.string()
                 for (match in aesPassphraseRegex.findAll(script)) {
                     val key = match.groupValues[1]
-                    stk.tryCryptoJsDecrypt(key)?.let {
+                    stk.tryDecrypt(key)?.let {
                         pagePropsKey = key
                         return it
                     }
@@ -166,9 +169,11 @@ abstract class Softkomik : KeiSource() {
         }
     }
 
-    // A wrong passphrase can still end in valid padding and give garbage, so check for JSON.
-    private fun String.tryCryptoJsDecrypt(key: String): String? = try {
-        cryptoJsDecrypt(key).takeIf { it.startsWith("{") }
+    // The payload is the GCM IV followed by the ciphertext.
+    private fun String.tryDecrypt(key: String): String? = try {
+        val payload = Base64.decode(this)
+        val cipher = aesGcm(key.sha256(), payload.copyOf(gcmIvSize))
+        payload.copyOfRange(gcmIvSize, payload.size).aesDecrypt(cipher).decodeToString()
     } catch (_: BadPaddingException) {
         null
     }
@@ -598,8 +603,11 @@ abstract class Softkomik : KeiSource() {
     @Volatile
     private var pagePropsKey: String? = null
     private val pagePropsKeyLock = Mutex()
+    private val gcmIvSize = 12
     private val chunksWithoutKey: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val aesPassphraseRegex = Regex("""AES\.decrypt\(\s*[\w$]+\s*,\s*"([^"]+)"\s*\)""")
+
+    // The key import call of the decrypt function: `await r("<passphrase>")`.
+    private val aesPassphraseRegex = Regex("""await\s+[\w$]+\(\s*"([^"]+)"\s*\)""")
 
     // Inlined in the site's chapter chunk as `String("...").trim()` and appended to every image URL.
     private val imageIdParam = "T4Kmwztku"
