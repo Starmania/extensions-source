@@ -12,7 +12,7 @@ import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
 import keiyoushi.utils.asJsoup
 import keiyoushi.utils.parseAs
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
 
 @Source
 abstract class EnchiladaScan : KeiSource() {
@@ -21,9 +21,6 @@ abstract class EnchiladaScan : KeiSource() {
     override val imageFetch = Fetch.NONE
 
     override val supportsLatest = false
-
-    private val domainUrl: String
-        get() = baseUrl.toHttpUrl().let { "${it.scheme}://${it.host}" }
 
     private var catalog: List<Manga>? = null
 
@@ -51,6 +48,11 @@ abstract class EnchiladaScan : KeiSource() {
         return MangasPage(mangaList, false)
     }
 
+    override suspend fun getMangaByUrl(url: HttpUrl): SManga? {
+        val slug = url.toString().substringAfter("$baseUrl/", "").substringBefore('/')
+        return fetchCatalog().map { it.toSManga(baseUrl) }.find { it.url.startsWith("/$slug/") }
+    }
+
     // ============================== Details ==============================
 
     override suspend fun getMangaUpdate(
@@ -74,7 +76,7 @@ abstract class EnchiladaScan : KeiSource() {
 
         val chapterList = document.select("ul#chaptersList > li").map { element ->
             SChapter.create().apply {
-                setUrlWithoutDomain(element.selectFirst("a")!!.attr("abs:href"))
+                setUrlWithoutDomain(STORED_PATH + element.selectFirst("a")!!.attr("abs:href").removePrefix(baseUrl))
                 name = element.selectFirst(".cap-title")!!.text()
             }
         }.reversed()
@@ -84,17 +86,16 @@ abstract class EnchiladaScan : KeiSource() {
 
     // ============================= Chapters ==============================
 
-    override fun getChapterUrl(chapter: SChapter) = "$domainUrl${chapter.url}"
+    override fun getChapterUrl(chapter: SChapter) = baseUrl + chapter.url.removePrefix(STORED_PATH)
 
     // =============================== Pages ===============================
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val url = (domainUrl + chapter.url.removeSuffix("/")).toHttpUrl()
-        val segments = url.pathSegments
-        val mangaSlug = segments[segments.size - 2]
-        val chapterSlug = segments.last()
+        // The images folder does not always match the chapter's slug
+        val html = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).use { it.body.string() }
+        val imagesPath = imagesPathRegex.find(html)!!.groupValues[1]
 
-        return client.get("$baseUrl/assets/mangas/$mangaSlug/$chapterSlug/images.json", Fetch.XHR)
+        return client.get("$baseUrl/$imagesPath", Fetch.XHR)
             .parseAs<List<String>>()
             .mapIndexed { index, imageUrl ->
                 Page(index, imageUrl = imageUrl)
@@ -107,5 +108,12 @@ abstract class EnchiladaScan : KeiSource() {
         "en publicación" -> SManga.Status.ONGOING
         "finalizado" -> SManga.Status.COMPLETED
         else -> SManga.Status.UNKNOWN
+    }
+
+    private val imagesPathRegex = Regex("""const RAW = \('([^']+)'""")
+
+    companion object {
+        // Path of the site's first address, kept in chapter URLs so stored chapters still match
+        private const val STORED_PATH = "/enchiladaweb"
     }
 }

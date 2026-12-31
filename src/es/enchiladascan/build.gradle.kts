@@ -6,11 +6,11 @@ plugins {
 
 keiyoushi {
     name = "EnchiladaScan"
-    versionCode = 1
+    versionCode = 2
     contentWarning = ContentWarning.SAFE
 
     source {
         lang = "es"
-        baseUrl = "https://enchiladascan.github.io/enchiladaweb"
+        baseUrl = "https://zotexd.github.io/enchiladascan"
     }
 }
