@@ -6,12 +6,12 @@ plugins {
 
 keiyoushi {
     name = "MangaLionz"
-    versionCode = 5
+    versionCode = 6
     contentWarning = ContentWarning.SAFE
     theme = "madara"
 
     source {
         lang = "ar"
-        baseUrl = "https://manga-lionz.org"
+        baseUrl = "https://lionzmanga.com"
     }
 }
