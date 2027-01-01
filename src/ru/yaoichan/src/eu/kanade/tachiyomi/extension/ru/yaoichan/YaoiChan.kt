@@ -12,6 +12,9 @@ abstract class YaoiChan : MultiChan() {
 
     override val siteDomains = listOf("yaoi-chan.me")
 
+    // Without `sort=manga` the site answers "404 not found"
+    override fun popularMangaUrl(page: Int) = "$baseUrl/mostfavorites&sort=manga?offset=${20 * (page - 1)}"
+
     override fun searchMangaUrl(page: Int, query: String, filters: FilterList): String {
         if (query.isNotEmpty()) {
             val url = baseUrl.toHttpUrl().newBuilder()
@@ -63,11 +66,12 @@ abstract class YaoiChan : MultiChan() {
                 "$baseUrl/tags/$status/${genres.dropLast(1)}/$order?offset=${20 * (page - 1)}"
             }
         } else {
+            // `tags/-` excludes nothing: the other popularity lists are a 404 or ignore the status
             val order = orderBy?.let {
                 if (it.state!!.ascending) {
-                    arrayOf("manga/new", "manga/new&n=favasc", "manga/new&n=abcdesc", "manga/new&n=chasc")[it.state!!.index]
+                    arrayOf("manga/new", "tags/-&n=favasc", "manga/new&n=abcdesc", "manga/new&n=chasc")[it.state!!.index]
                 } else {
-                    arrayOf("manga/new&n=dateasc", "mostfavorites", "catalog", "sortch")[it.state!!.index]
+                    arrayOf("manga/new&n=dateasc", "tags/-&n=favdesc", "catalog", "sortch")[it.state!!.index]
                 }
             } ?: "manga/new"
 
