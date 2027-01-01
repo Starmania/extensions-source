@@ -80,7 +80,7 @@ abstract class Keroscans :
                         put("id", url)
                         put("slug", url.substringAfterLast('/'))
                     }
-                    status = cover.selectFirst("span.top-1\\.5.right-1\\.5")!!.text().trim().toSMangaStatus()
+                    status = cover.selectFirst("span.top-1\\.5.right-1\\.5")?.text().toSMangaStatus()
                 }
             },
             document.selectFirst("nav[aria-label=\"Pagination\"] a[rel=\"next\"]") != null,
