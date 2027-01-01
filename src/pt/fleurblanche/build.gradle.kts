@@ -6,12 +6,15 @@ plugins {
 
 keiyoushi {
     name = "Fleur Blanche"
-    versionCode = 7
+    versionCode = 77
     contentWarning = ContentWarning.NSFW
-    theme = "madara"
 
     source {
         lang = "pt-BR"
         baseUrl = "https://squadxfbs.com"
+    }
+
+    deeplink {
+        path("/manga/..*")
     }
 }
