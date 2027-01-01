@@ -6,7 +6,7 @@ plugins {
 
 keiyoushi {
     name = "MANGA Plus TV (unoriginal)"
-    versionCode = 0
+    versionCode = 1
     contentWarning = ContentWarning.MIXED
 
     // In the site's other languages, most chapters have lost their images

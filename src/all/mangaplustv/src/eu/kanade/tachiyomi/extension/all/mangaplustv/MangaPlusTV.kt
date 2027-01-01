@@ -144,7 +144,7 @@ abstract class MangaPlusTV : KeiSource() {
     override fun getChapterUrl(chapter: SChapter) = "$baseUrl/manga/${chapter.memo.slug}-${chapter.url}-$siteLang.html"
 
     override suspend fun getPageList(chapter: SChapter) = client.get(getChapterUrl(chapter), Fetch.DOCUMENT).asJsoup()
-        .select(".story-see-content img")
+        .select(".r2-pages img")
         .mapIndexed { index, img -> Page(index, imageUrl = img.absUrl("src")) }
 
     override val supportsFilterFetching = true
